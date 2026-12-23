@@ -1,0 +1,55 @@
+{
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frames": 4,
+      "fps": 6,
+      "files": [
+        "idle_0.png",
+        "idle_1.png",
+        "idle_2.png",
+        "idle_3.png"
+      ]
+    },
+    "run": {
+      "row": 1,
+      "frames": 4,
+      "fps": 10,
+      "files": [
+        "run_0.png",
+        "run_1.png",
+        "run_2.png",
+        "run_3.png"
+      ]
+    },
+    "jump": {
+      "row": 2,
+      "frames": 2,
+      "fps": 5,
+      "files": [
+        "jump_0.png",
+        "jump_1.png"
+      ]
+    },
+    "happy": {
+      "row": 3,
+      "frames": 2,
+      "fps": 6,
+      "files": [
+        "happy_0.png",
+        "happy_1.png"
+      ]
+    },
+    "sleep": {
+      "row": 4,
+      "frames": 2,
+      "fps": 2,
+      "files": [
+        "sleep_0.png",
+        "sleep_1.png"
+      ]
+    }
+  }
+}

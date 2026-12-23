@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+*.app/
+*.dmg
+dist/
+.agentdock-build.*/
+.agentdock-dmg.*/
+.env
+.env.*
+!.env.example

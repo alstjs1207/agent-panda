@@ -1,0 +1,91 @@
+import AppKit
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        GlobalHotkeyManager.shared.registerOptionSpace {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+@main
+struct AgentDockApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var store = DataStore()
+    @StateObject private var monitor = ProcessMonitor()
+
+    var body: some Scene {
+        Window("AgentDock", id: "main") {
+            MainView()
+                .environmentObject(store)
+                .environmentObject(monitor)
+        }
+        .defaultSize(width: 1060, height: 700)
+        .commands {
+            CommandMenu("빠른 앱 실행") {
+                ForEach(DataStore.shortcutSlots, id: \.self) { num in
+                    if let app = store.shortcutApp(at: num) {
+                        Button(app.name) { store.launchAppByShortcut(num) }
+                            .keyboardShortcut(KeyEquivalent(Character("\(num)")), modifiers: .command)
+                    }
+                }
+            }
+        }
+
+        Window("AgentDock 위젯", id: "desktop-widget") {
+            DesktopWidgetView()
+                .environmentObject(store)
+                .environmentObject(monitor)
+        }
+        .defaultSize(width: 340, height: 360)
+
+        Window("AgentDock 3.5\" HUD", id: "mini-monitor") {
+            MiniMonitorView()
+                .environmentObject(store)
+                .environmentObject(monitor)
+        }
+        .defaultSize(width: 960, height: 540)
+
+        MenuBarExtra {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("AgentDock · 감지 \(monitor.agentProcesses.count)개").font(.headline)
+                Divider()
+                Text("앱으로 이동").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(store.apps.filter { $0.isPinned && $0.launchKind != .cliCommand }.prefix(6)) { app in
+                    Button { store.recordLaunch(app) } label: {
+                        HStack {
+                            Text(app.name)
+                            Spacer()
+                            if let idx = app.shortcutIndex { Text("⌘\(idx)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                Divider()
+                Text("CLI / 터미널").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(store.apps.filter { $0.isPinned && $0.launchKind == .cliCommand }.prefix(4)) { app in
+                    Button { store.recordLaunch(app) } label: {
+                        HStack {
+                            Text(app.name)
+                            Spacer()
+                            if let idx = app.shortcutIndex { Text("⌘\(idx)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                Divider()
+                Button("3.5\" 미니 모니터 스냅") { AppLauncher.snapMiniWindowToSecondaryScreen() }
+                Button("종료") { NSApp.terminate(nil) }
+            }
+            .padding(12).frame(width: 240)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles.rectangle.stack")
+                if !monitor.agentProcesses.isEmpty { Text("\(monitor.agentProcesses.count)") }
+            }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
