@@ -510,7 +510,7 @@ struct HomeScreen: View {
                                         ForEach(visibleProcs) { proc in
                                             Button { monitor.focusProcess(proc) } label: {
                                                 HStack(spacing: 8) {
-                                                    PulseStatusDot(color: proc.activityState.color, active: proc.activityState != .idle)
+                                                    PulseStatusDot(color: proc.activityState.color, active: proc.activityState.isLiveWork)
                                                     VStack(alignment: .leading, spacing: 3) {
                                                         Text(proc.displayTitle)
                                                             .font(.caption.weight(.semibold))
@@ -956,7 +956,7 @@ struct ChatsAndProcessesScreen: View {
                     notes: ""
                 ))
             },
-            onTerminate: proc.sourceKind != .browserTab ? { monitor.terminateProcess(proc) } : nil
+            onTerminate: proc.sourceKind != .browserTab && proc.vendor != .orca ? { monitor.terminateProcess(proc) } : nil
         )
     }
 }
@@ -1023,7 +1023,7 @@ private struct ChatProcessRow: View {
                             .scaleEffect(launchFlash ? 1.1 : (isHovering ? 1.04 : 1.0))
                             .animation(.spring(response: 0.22, dampingFraction: 0.58), value: launchFlash)
                             .animation(.easeOut(duration: 0.14), value: isHovering)
-                        PulseStatusDot(color: proc.activityState.color, active: proc.activityState != .idle)
+                        PulseStatusDot(color: proc.activityState.color, active: proc.activityState.isLiveWork)
                             .offset(x: 4, y: 4)
                     }
                     VStack(alignment: .leading, spacing: 4) {
@@ -1497,6 +1497,10 @@ struct MiniMonitorLaunchScreen: View {
                 HStack(spacing: 10) {
                     Button("3.5\" 전용 창 열기 (⌘M)", action: openMini)
                         .buttonStyle(.borderedProminent)
+                    Button("전체 화면으로 열기") {
+                        AppLauncher.openHUDInFullScreen(openMini)
+                    }
+                    .buttonStyle(.bordered)
                     Button("보조 3.5인치 모니터로 스냅") {
                         openMini()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {

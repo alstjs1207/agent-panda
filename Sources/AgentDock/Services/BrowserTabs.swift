@@ -139,7 +139,7 @@ enum BrowserTabs {
             return AgentProcess(
                 id: "browser:\(target.identity)", pid: 0, name: "\(vendor.rawValue) 웹 채팅",
                 vendor: vendor, sourceKind: .browserTab, sourceBadge: "\(browser.name) 탭",
-                activityState: .idle, cpuPercent: 0, memoryMB: 0, elapsedTime: "웹", commandLine: url,
+                activityState: .unknown, cpuPercent: 0, memoryMB: 0, elapsedTime: "웹", commandLine: url,
                 bundleIdentifier: browser.id, workingDirectory: nil, browserName: browser.name, tabURL: url,
                 chatTopic: title, browserTarget: target
             )

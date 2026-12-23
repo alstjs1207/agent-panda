@@ -219,19 +219,44 @@ enum AppLauncher {
         return matches.first(where: { $0.isVisible }) ?? matches.first
     }
 
+    private static var pendingHUDFullScreen = false
+
+    static func configureHUDWindow(_ window: NSWindow, floating: Bool = false) {
+        window.styleMask.insert(.resizable)
+        let pinned = floating && !window.styleMask.contains(.fullScreen)
+        window.level = pinned ? .floating : .normal
+        window.collectionBehavior = pinned
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
+            : [.fullScreenPrimary, .managed]
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
+    }
+
+    static func openHUDInFullScreen(_ openWindow: () -> Void) {
+        pendingHUDFullScreen = true
+        openWindow()
+        if let window = findHUDWindow() { fulfillHUDFullScreenRequest(for: window) }
+    }
+
+    // The window accessor consumes this after SwiftUI attaches the new HUD window.
+    static func fulfillHUDFullScreenRequest(for window: NSWindow) {
+        guard pendingHUDFullScreen else { return }
+        pendingHUDFullScreen = false
+        setHUDFullScreen(true, window: window)
+    }
+
     static func toggleHUDFullScreen(_ window: NSWindow? = nil) {
-        guard let win = window ?? findHUDWindow() else { return }
+        guard let window = window ?? findHUDWindow() else { return }
+        setHUDFullScreen(!window.styleMask.contains(.fullScreen), window: window)
+    }
+
+    static func setHUDFullScreen(_ enabled: Bool, window: NSWindow) {
         NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-        if !win.styleMask.contains(.fullScreen) {
-            win.level = .normal
-            win.styleMask.insert(.resizable)
-            win.collectionBehavior = [.fullScreenPrimary, .managed]
-            DispatchQueue.main.async {
-                win.toggleFullScreen(nil)
-            }
-        } else {
-            win.toggleFullScreen(nil)
+        window.makeKeyAndOrderFront(nil)
+        guard window.styleMask.contains(.fullScreen) != enabled else { return }
+        if enabled { configureHUDWindow(window) }
+        DispatchQueue.main.async {
+            guard window.styleMask.contains(.fullScreen) != enabled else { return }
+            window.toggleFullScreen(nil)
         }
     }
 
@@ -240,9 +265,8 @@ enum AppLauncher {
         let screens = NSScreen.screens
         let secondary = screens.dropFirst().min(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) ?? NSScreen.main
         if let screen = secondary {
-            window.level = .normal
-            window.styleMask.insert(.resizable)
-            window.collectionBehavior = [.fullScreenPrimary, .managed]
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            configureHUDWindow(window)
             window.setFrame(screen.visibleFrame, display: true, animate: true)
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)

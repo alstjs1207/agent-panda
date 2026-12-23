@@ -31,6 +31,12 @@ enum GeminiDesktopChat {
         let messages: [GeminiMessage]
         let isGenerating: Bool
 
+        var activityState: AgentActivityState {
+            if isGenerating { return .working }
+            if latestReplyIsComplete { return .completed }
+            return .unknown
+        }
+
         var latestReplyIsComplete: Bool {
             !isGenerating && messages.last?.isUser == false && messages.last?.hasFinalReplyControls == true
         }
@@ -50,10 +56,11 @@ enum GeminiDesktopChat {
         let deadline = ProcessInfo.processInfo.systemUptime + 6
         let tree = readNode(window, depth: 0, remaining: &remaining, deadline: deadline)
         let messages = transcript(in: tree)
-        guard !messages.isEmpty else {
+        let generating = flatten(tree).contains { $0.identifier == "stop_button" }
+        guard !messages.isEmpty || generating else {
             throw AgentSessionRequest.LaunchError("열린 Gemini 창에서 질문이나 답변 텍스트를 찾지 못했습니다. 읽을 대화가 화면에 열린 상태인지 확인해 주세요.")
         }
-        return Snapshot(messages: messages, isGenerating: flatten(tree).contains { $0.identifier == "stop_button" })
+        return Snapshot(messages: messages, isGenerating: generating)
     }
 
     static func frontChatTitle(pid: Int32) -> String? {

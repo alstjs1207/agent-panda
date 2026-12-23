@@ -49,6 +49,7 @@ struct AgentDockApp: App {
                 .environmentObject(monitor)
         }
         .defaultSize(width: 960, height: 540)
+        .windowResizability(.contentMinSize)
 
         MenuBarExtra {
             VStack(alignment: .leading, spacing: 8) {

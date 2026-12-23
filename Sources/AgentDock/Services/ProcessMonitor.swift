@@ -25,7 +25,11 @@ final class ProcessMonitor: ObservableObject {
     private var widgetReplyObserver = WidgetReplyObserver()
     private var desktopAndCLI: [AgentProcess] = []
     private var webTabs: [AgentProcess] = []
-    private var geminiPreview: (pid: Int32, title: String?, turn: ChatTurnPreview)?
+    private var orcaStore = OrcaSessionStore()
+    private var orcaSchedule = OrcaPollingSchedule()
+    private let orcaExecutable = OrcaSessionReader.resolveExecutable()
+    private var orcaTimer: Timer?
+    private var geminiPreview: (pid: Int32, title: String, turn: ChatTurnPreview, activity: SessionActivity, questionID: String?)?
     @Published private var geminiAppQuota: AgentQuotaUsage?
     private var geminiQuotaPID: Int32?
     private var scanningBrowsers = false
@@ -39,7 +43,6 @@ final class ProcessMonitor: ObservableObject {
     @Published var isReloadingUsage: Bool = false
 
     private var timer: Timer?
-    private var processLastActiveMap: [String: Date] = [:]
 
     init() {
         refresh(force: true)
@@ -52,6 +55,10 @@ final class ProcessMonitor: ObservableObject {
     }
 
     func quotaUsage(for vendor: AgentVendor) -> AgentQuotaUsage {
+        if vendor == .orca {
+            return AgentQuotaUsage(vendor: .orca, windowLabel: "Orca 세션", shortWindow: "Codex",
+                usedPercent: 0, resetDate: nil, isFiveHourWindow: false, isOfficialQuota: false)
+        }
         if vendor == .gemini, let geminiAppQuota { return geminiAppQuota }
         if let existing = quotaUsageByVendor[vendor] { return existing }
         let isFiveHour = vendor == .gemini
@@ -86,9 +93,19 @@ final class ProcessMonitor: ObservableObject {
     deinit {
         timer?.invalidate()
         browserTimer?.invalidate()
+        orcaTimer?.invalidate()
     }
 
-    func startPolling(interval: TimeInterval = 5.0) {
+    var hudSessionProcesses: [AgentProcess] {
+        SessionActivityResolver.hudProcesses(agentProcesses, sessions: detectedLocalSessions, now: lastUpdated)
+    }
+
+    func startPolling(interval: TimeInterval = 2.0) {
+        orcaTimer?.invalidate()
+        orcaTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshOrcaSessions() }
+        }
+        refreshOrcaSessions()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(force: false) }
@@ -96,6 +113,51 @@ final class ProcessMonitor: ObservableObject {
         browserTimer?.invalidate()
         browserTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshBrowserTabs() }
+        }
+    }
+
+    private func runningOrcaHost() -> OrcaHost? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.stablyai.orca").first,
+              !app.isTerminated else { return nil }
+        return OrcaHost(pid: app.processIdentifier, bundleIdentifier: "com.stablyai.orca", launchedAt: app.launchDate)
+    }
+
+    private func refreshOrcaSessions() {
+        guard let host = runningOrcaHost() else {
+            let hadSessions = !orcaStore.processes.isEmpty
+            orcaStore.clear()
+            orcaSchedule.hostStopped()
+            if hadSessions { publishProcesses() }
+            return
+        }
+        guard orcaSchedule.begin(now: Date()) else { return }
+        guard let executable = orcaExecutable else {
+            orcaSchedule.finish(succeeded: false, now: Date())
+            orcaStore.markUnavailable()
+            publishProcesses()
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = Result { try OrcaSessionReader.read(executable: executable) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.runningOrcaHost() == host else {
+                    self.orcaStore.clear()
+                    self.orcaSchedule.finish(succeeded: true, now: Date())
+                    self.orcaSchedule.hostStopped()
+                    self.publishProcesses()
+                    return
+                }
+                switch result {
+                case .success(let sessions):
+                    self.orcaStore.accept(sessions, host: host, now: Date())
+                    self.orcaSchedule.finish(succeeded: true, now: Date())
+                case .failure:
+                    self.orcaStore.markUnavailable()
+                    self.orcaSchedule.finish(succeeded: false, now: Date())
+                }
+                self.publishProcesses()
+            }
         }
     }
 
@@ -127,13 +189,13 @@ final class ProcessMonitor: ObservableObject {
             )
         }
         let myPID = ProcessInfo.processInfo.processIdentifier
-        let prevLastActive = processLastActiveMap
+        let previousProcesses = Dictionary(uniqueKeysWithValues: agentProcesses.map { ($0.id, $0) })
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let psMap = Self.parsePS(lines: Self.runCommand("/bin/ps", ["-axo", "pid=,ppid=,pcpu=,rss=,etime=,tty=,comm=,args="]).stdout)
             let windowTitlesByPID = Self.collectWindowTitlesByPID()
             let visibleWindowPIDs = Self.collectVisibleWindowPIDs()
-            // 20초 쿨다운 + 파일 mtime 캐시로 로컬 세션 스캔 부하 최소화
+            // Short polling with per-file mtime caching keeps lifecycle changes responsive.
             let localSessions = Self.scanLocalCLISessionsCached(force: force)
 
             // 데스크탑 AI 앱 중 CGWindow 제목이 비어 있으면 System Events로 front window 제목 보완 (15초 캐시)
@@ -165,7 +227,6 @@ final class ProcessMonitor: ObservableObject {
                 if let vendor = Self.matchDesktopVendor(combined) {
                     let stats = psMap[app.pid]
                     let cpu = stats?.cpu ?? 0
-                    let state: AgentActivityState = cpu > 8.0 ? .working : .idle
                     let isPWA = lowerPath.contains("chrome apps") || lowerPath.contains("edge apps") || lowerPath.contains("brave") || lowerBundle.contains("webapp") || lowerBundle.contains("chrome.app")
                     let direct = app.bundleId == GeminiDesktopChat.bundleID
                         ? GeminiDesktopChat.frontChatTitle(pid: app.pid)
@@ -178,17 +239,14 @@ final class ProcessMonitor: ObservableObject {
 
                     let elapsedSec = Self.parseElapsedSeconds(stats?.etime ?? "-")
                     let procID = "\(app.pid)-desktop"
-                    let estimatedStart = elapsedSec < Int.max ? Date().addingTimeInterval(-TimeInterval(elapsedSec)) : Date()
-                    let activeDate: Date = state == .working ? Date() : (prevLastActive[procID] ?? estimatedStart)
-
-                    detected.append(AgentProcess(
+                    var process = AgentProcess(
                         id: procID,
                         pid: app.pid,
                         name: name,
                         vendor: vendor,
                         sourceKind: .desktopApp,
                         sourceBadge: isPWA ? "웹 앱 (PWA)" : "데스크탑 앱",
-                        activityState: state,
+                        activityState: .unknown,
                         cpuPercent: cpu,
                         memoryMB: stats?.memMB ?? 0,
                         elapsedTime: stats?.etime ?? "-",
@@ -207,8 +265,22 @@ final class ProcessMonitor: ObservableObject {
                         projectName: nil,
                         gitBranch: nil,
                         elapsedSeconds: elapsedSec,
-                        lastActiveAt: activeDate
-                    ))
+                        lastActiveAt: .distantPast
+                    )
+                    if let match = chatMatch, match.isExact {
+                        process = SessionActivityResolver.apply(match.session, to: process)
+                    }
+                    if let state = DesktopWorkActivity.read(pid: app.pid, vendor: vendor, expectedTitle: rawTarget) {
+                        let key = process.activitySessionKey ?? "\(vendor.rawValue):window:\(app.pid):\(rawTarget ?? "")"
+                        let before = previousProcesses[procID]
+                        let unchanged = before?.activitySessionKey == key && before?.activityState == state
+                        let date = unchanged ? (before?.sessionActivity.updatedAt ?? Date()) : Date()
+                        process.activityState = state
+                        process.sessionActivity = SessionActivity(state: state, updatedAt: date, startedAt: before?.sessionActivity.startedAt ?? date)
+                        process.activitySessionKey = key
+                        process.lastActiveAt = date
+                    }
+                    detected.append(process)
                     seenPIDs.insert(app.pid)
                     desktopPIDByVendor[vendor, default: []].insert(app.pid)
                 }
@@ -247,25 +319,23 @@ final class ProcessMonitor: ObservableObject {
                 let gitBranch = cwd.flatMap { AgentOrchestrator.gitStatus(at: $0)?.branch }
                 let badge = cwd.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "PID \(entry.pid)"
 
-                let state: AgentActivityState = entry.cpu > 6.0 ? .working : .idle
-
                 let elapsedSec = Self.parseElapsedSeconds(entry.etime)
                 let procID = "\(entry.pid)-cli"
                 let estimatedStart = elapsedSec < Int.max ? Date().addingTimeInterval(-TimeInterval(elapsedSec)) : Date()
-                let activeDate = state == .working ? Date() : prevLastActive[procID] ?? estimatedStart
                 let chatMatch = ChatActivityLink.cli(
                     vendor: vendor, commandLine: entry.args, directory: cwd,
-                    startedAt: elapsedSec < Int.max ? estimatedStart : nil, sessions: localSessions
+                    startedAt: elapsedSec < Int.max ? estimatedStart : nil, sessions: localSessions,
+                    openFiles: Self.openSessionFiles(pid: entry.pid)
                 )
 
-                let proc = AgentProcess(
+                var proc = AgentProcess(
                     id: procID,
                     pid: entry.pid,
                     name: Self.cleanCLIName(vendor: vendor, comm: entry.comm),
                     vendor: vendor,
                     sourceKind: .cli,
                     sourceBadge: badge,
-                    activityState: state,
+                    activityState: .unknown,
                     cpuPercent: entry.cpu,
                     memoryMB: entry.memMB,
                     elapsedTime: entry.etime,
@@ -283,14 +353,13 @@ final class ProcessMonitor: ObservableObject {
                     projectName: projName,
                     gitBranch: gitBranch,
                     elapsedSeconds: elapsedSec,
-                    lastActiveAt: activeDate
+                    lastActiveAt: .distantPast
                 )
-
+                if let match = chatMatch, match.isExact {
+                    proc = SessionActivityResolver.apply(match.session, to: proc)
+                }
                 detected.append(proc)
             }
-
-            var updatedActiveMap: [String: Date] = [:]
-            for p in detected { updatedActiveMap[p.id] = p.lastActiveAt }
 
             let appNames = Set(snapshots.map { $0.name.lowercased() }.filter { !$0.isEmpty })
             let bundleIDs = Set(snapshots.compactMap { $0.bundleId?.lowercased() })
@@ -324,7 +393,6 @@ final class ProcessMonitor: ObservableObject {
                 if quickChanged {
                     self.runningMacAppsSnapshot = quickList
                 }
-                self.processLastActiveMap = updatedActiveMap
                 self.lastUpdated = Date()
                 self.isScanning = false
             }
@@ -402,7 +470,21 @@ final class ProcessMonitor: ObservableObject {
                 }
                 switch result {
                 case .success(let snapshot):
-                    self.geminiPreview = title == currentTitle ? (pid, title, .lastTurn(in: snapshot.messages)) : nil
+                    if let title, title == currentTitle {
+                        let turn = ChatTurnPreview.lastTurn(in: snapshot.messages)
+                        let state = snapshot.activityState
+                        let before = self.geminiPreview
+                        let questionID = snapshot.messages.last(where: \.isUser)?.id
+                        let sameTurn = before?.pid == pid && before?.title == title
+                            && before?.questionID == questionID && before?.turn.question == turn.question
+                        let unchanged = sameTurn && before?.activity.state == state
+                        let date = unchanged ? (before?.activity.updatedAt ?? Date()) : Date()
+                        let activity = SessionActivity(state: state, updatedAt: date,
+                            startedAt: sameTurn ? before?.activity.startedAt : (state == .working ? date : nil))
+                        self.geminiPreview = (pid, title, turn, activity, questionID)
+                    } else {
+                        self.geminiPreview = nil
+                    }
                     self.geminiPreviewHint = nil
                     if let title, title == currentTitle,
                        self.widgetReplyObserver.geminiReplyCompleted(snapshot, pid: pid, title: title) {
@@ -422,20 +504,26 @@ final class ProcessMonitor: ObservableObject {
     }
 
     private func noticeWidgetReplies(_ vendors: Set<AgentVendor>) {
+        guard !vendors.isEmpty else { return }
         let updated = pendingWidgetReplies.union(vendors)
         if updated != pendingWidgetReplies { pendingWidgetReplies = updated }
     }
 
     private func publishProcesses() {
-        var combined = desktopAndCLI + webTabs
+        var combined = desktopAndCLI + webTabs + orcaStore.processes
         if let preview = geminiPreview, let index = combined.firstIndex(where: {
             $0.sourceKind == .desktopApp && $0.pid == preview.pid
                 && $0.bundleIdentifier == GeminiDesktopChat.bundleID
-                && (preview.title == nil || $0.desktopWindowTitle == preview.title)
+                && $0.desktopWindowTitle == preview.title
         }) {
             combined[index].chatTurn = preview.turn
             combined[index].recentChatTitle = nil
             combined[index].linkedSession = nil
+            combined[index].isLinkedToLiveSession = false
+            combined[index].activityState = preview.activity.state
+            combined[index].sessionActivity = preview.activity
+            combined[index].activitySessionKey = "Gemini:window:\(preview.pid):\(preview.title)"
+            combined[index].lastActiveAt = preview.activity.updatedAt ?? .distantPast
         }
         combined.sort {
             if $0.lastActiveAt != $1.lastActiveAt { return $0.lastActiveAt > $1.lastActiveAt }
@@ -548,8 +636,9 @@ final class ProcessMonitor: ObservableObject {
                 try BrowserTabs.focus(tab)
             }
         } else if process.sourceKind == .desktopApp {
-            if process.isLinkedToLiveSession, let session = process.linkedSession, session.vendor == .codex {
-                openCodexThread(session)
+            if process.isLinkedToLiveSession, let session = process.linkedSession,
+               session.vendor == .codex || (session.vendor == .claude && session.isDesktopRecording) {
+                openRecording(session)
                 return
             }
             guard let app = NSRunningApplication(processIdentifier: process.pid),
@@ -559,6 +648,7 @@ final class ProcessMonitor: ObservableObject {
             }
             app.unhide()
             app.activate()
+            if process.vendor == .orca { return }
             navigate { try ChatNavigation.focusDesktopWindow(pid: process.pid, title: process.desktopWindowTitle) }
         } else {
             navigate {
@@ -633,6 +723,7 @@ final class ProcessMonitor: ObservableObject {
     }
 
     func terminateProcess(_ process: AgentProcess) {
+        guard process.vendor != .orca else { return }
         guard process.sourceKind != .browserTab, process.pid > 1,
               process.pid != ProcessInfo.processInfo.processIdentifier else { return }
         if let app = NSRunningApplication(processIdentifier: process.pid) {
@@ -800,6 +891,15 @@ final class ProcessMonitor: ObservableObject {
         return title
     }
 
+    nonisolated private static func openSessionFiles(pid: Int32) -> Set<String> {
+        guard let result = try? SystemCommand.run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-Fn"], timeout: 0.8), result.status == 0 else { return [] }
+        return Set(result.stdout.split(separator: "\n").compactMap { line in
+            guard line.first == "n" else { return nil }
+            let path = String(line.dropFirst())
+            return path.hasSuffix(".jsonl") || path.hasSuffix(".json") ? path : nil
+        })
+    }
+
     nonisolated private static func resolveCWD(pid: Int32) -> String? {
         let lines = runCommand("/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-d", "cwd", "-Fn"]).stdout
         for line in lines where line.hasPrefix("n/") {
@@ -836,7 +936,7 @@ final class ProcessMonitor: ObservableObject {
     nonisolated private static func scanLocalCLISessionsCached(force: Bool) -> [DetectedLocalSession] {
         let now = Date()
         MonitorCache.lock.lock()
-        if !force, let cached = MonitorCache.localSessions, now.timeIntervalSince(cached.timestamp) < 20.0 {
+        if !force, let cached = MonitorCache.localSessions, now.timeIntervalSince(cached.timestamp) < 1.5 {
             MonitorCache.lock.unlock()
             return cached.items
         }
@@ -897,6 +997,7 @@ final class ProcessMonitor: ObservableObject {
                 let turn: ChatTurnPreview
                 var isDesktopRecording = false
                 var latestReplyCompletedAt: Date?
+                var activity = SessionActivity()
 
                 if vendor == .gemini {
                     guard let conversation = geminiPreview(for: fileURL, modifiedAt: mod),
@@ -914,6 +1015,7 @@ final class ProcessMonitor: ObservableObject {
                     guard !preview.isSubagent else { continue }
                     isDesktopRecording = preview.isDesktopRecording
                     latestReplyCompletedAt = preview.latestReplyCompletedAt
+                    activity = preview.activity
                     let stem = fileURL.deletingPathExtension().lastPathComponent
                     let fallbackID = stem.range(of: #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#, options: .regularExpression).map { String(stem[$0]) }
                     resolvedSessionId = preview.sessionID ?? fallbackID
@@ -941,7 +1043,8 @@ final class ProcessMonitor: ObservableObject {
                     sessionId: resolvedSessionId,
                     turn: turn,
                     isDesktopRecording: isDesktopRecording,
-                    latestReplyCompletedAt: latestReplyCompletedAt
+                    latestReplyCompletedAt: latestReplyCompletedAt,
+                    activity: activity
                 ))
                 count += 1
             }

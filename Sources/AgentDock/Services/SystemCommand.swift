@@ -7,7 +7,7 @@ enum SystemCommand {
         let stderr: String
     }
 
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 10) throws -> Result {
+    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 10, environment: [String: String]? = nil) throws -> Result {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -26,6 +26,7 @@ enum SystemCommand {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let environment { process.environment = environment }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors

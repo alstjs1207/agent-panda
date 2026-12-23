@@ -42,27 +42,21 @@ struct MiniMonitorView: View {
     @State private var isFullScreen = false
     @State private var hostWindow: NSWindow? = nil
 
-    private var coreVendors: [AgentVendor] { [.gemini, .codex, .claude] }
+    @State private var displayedVendorOrder: [AgentVendor] = []
     private var usageOrderedVendors: [AgentVendor] { [.claude, .codex, .gemini] }
 
-    private var groupedVendors: [(vendor: AgentVendor, procs: [AgentProcess], waiting: Int, working: Int, quota: AgentQuotaUsage, logs: Int)] {
-        coreVendors.map { v in
-            let list = monitor.agentProcesses.filter { $0.vendor == v }
-            let logs = monitor.detectedLocalSessions.filter { $0.vendor == v }.count
-            let quota = monitor.quotaUsage(for: v)
-            return (
-                v,
-                list,
-                list.filter { $0.activityState == .waiting }.count,
-                list.filter { $0.activityState == .working }.count,
-                quota,
-                logs
-            )
-        }
+    private var groupedVendors: [HUDVendorGroup] {
+        HUDVendorSelection.select(processes: monitor.hudSessionProcesses,
+                                  previousOrder: displayedVendorOrder, now: monitor.lastUpdated)
+    }
+
+    private var activeSessionCount: Int {
+        Set(monitor.hudSessionProcesses.filter { $0.activityState.isLiveWork }
+            .map { $0.activitySessionKey ?? $0.id }).count
     }
 
     private var waitingProcs: [AgentProcess] {
-        monitor.agentProcesses.filter { $0.activityState == .waiting }
+        monitor.hudSessionProcesses.filter { $0.activityState == .waiting }
     }
 
     private func targetHUDWindow() -> NSWindow? {
@@ -73,35 +67,36 @@ struct MiniMonitorView: View {
     /// 네이티브 macOS 전체 화면(.fullScreenPrimary)을 허용하고, 전체 화면 진입 시 항상 위 고정(.floating)을 자동 해제
     private func applyWindowLevel(_ floating: Bool) {
         guard let win = targetHUDWindow() else { return }
-        win.styleMask.insert(.resizable)
-        let currentlyFullScreen = win.styleMask.contains(.fullScreen)
-        isFullScreen = currentlyFullScreen
-        if currentlyFullScreen {
-            isPinnedOnTop = false
-            win.level = .normal
-            win.collectionBehavior = [.fullScreenPrimary, .managed]
-        } else if floating {
-            win.level = .floating
-            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        } else {
-            win.level = .normal
-            win.collectionBehavior = [.fullScreenPrimary, .managed]
-        }
+        isFullScreen = win.styleMask.contains(.fullScreen)
+        if isFullScreen { isPinnedOnTop = false }
+        AppLauncher.configureHUDWindow(win, floating: floating && !isFullScreen)
     }
 
     private func toggleNativeFullScreen() {
         if isPreview {
-            onOpenDedicatedWindow?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                AppLauncher.toggleHUDFullScreen()
-            }
+            guard let onOpenDedicatedWindow else { return }
+            AppLauncher.openHUDInFullScreen(onOpenDedicatedWindow)
             return
         }
         guard let win = targetHUDWindow() else { return }
-        if !win.styleMask.contains(.fullScreen) {
-            isPinnedOnTop = false
-        }
+        isPinnedOnTop = false
         AppLauncher.toggleHUDFullScreen(win)
+    }
+
+    private func fullScreenButton(scale: CGFloat) -> some View {
+        Button(action: toggleNativeFullScreen) {
+            Label(isFullScreen ? "종료" : "전체 화면", systemImage: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 14 * scale, weight: .bold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(isFullScreen ? Color(hex: "4ADE80") ?? .green : Color.white.opacity(0.9))
+                .padding(.horizontal, 12 * scale)
+                .frame(height: 34 * scale)
+                .background(Color.white.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("f", modifiers: [.control, .command])
+        .help(isFullScreen ? "전체 화면 종료 (⌃⌘F)" : "전체 화면 전환 (⌃⌘F)")
     }
 
     private func cycleBrightness() {
@@ -145,8 +140,8 @@ struct MiniMonitorView: View {
                             .foregroundStyle(v.accentColor)
                     } else {
                         PulseStatusDot(
-                            color: !waitingProcs.isEmpty ? .orange : (monitor.agentProcesses.isEmpty ? .gray : .green),
-                            active: !monitor.agentProcesses.isEmpty
+                            color: !waitingProcs.isEmpty ? .orange : (activeSessionCount == 0 ? .gray : .green),
+                            active: activeSessionCount > 0
                         )
                         .scaleEffect(1.45 * scale)
                         .frame(width: 24 * scale, height: 24 * scale)
@@ -155,8 +150,8 @@ struct MiniMonitorView: View {
                             .font(.system(size: 24 * scale, weight: .heavy))
                             .foregroundStyle(.white)
 
-                        if !monitor.agentProcesses.isEmpty {
-                            Text("\(monitor.agentProcesses.count) LIVE")
+                        if activeSessionCount > 0 {
+                            Text("\(activeSessionCount) WORK")
                                 .font(.system(size: 13 * scale, weight: .heavy, design: .monospaced))
                                 .padding(.horizontal, 10 * scale)
                                 .padding(.vertical, 4 * scale)
@@ -215,17 +210,9 @@ struct MiniMonitorView: View {
                                 .background(Color.white.opacity(0.1), in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .help(isFullScreen ? "전체 화면에서는 고정 비활성" : "항상 위 고정 (끄면 전체 화면 가능)")
+                        .help(isFullScreen ? "전체 화면에서는 고정 비활성" : "항상 위 고정 (전체 화면 진입 시 자동 해제)")
 
-                        Button(action: toggleNativeFullScreen) {
-                            Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 16 * scale, weight: .semibold))
-                                .foregroundStyle(isFullScreen ? Color(hex: "4ADE80") ?? .green : Color.white.opacity(0.75))
-                                .frame(width: 34 * scale, height: 34 * scale)
-                                .background(Color.white.opacity(0.1), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(isFullScreen ? "전체 화면 종료" : "전체 화면 전환")
+                        fullScreenButton(scale: scale)
 
                         Button {
                             AppLauncher.snapMiniWindowToSecondaryScreen()
@@ -329,7 +316,7 @@ struct MiniMonitorView: View {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 17 * scale, weight: .bold))
                                 .foregroundStyle(Color(hex: "818CF8") ?? .indigo)
-                            Text("실시간 \(monitor.agentProcesses.count) · 로그 \(monitor.detectedLocalSessions.count)")
+                            Text("작업 \(activeSessionCount) · 로그 \(monitor.detectedLocalSessions.count)")
                                 .font(.system(size: 18 * scale, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.85))
                         }
@@ -368,10 +355,15 @@ struct MiniMonitorView: View {
                         hostWindow = win
                         applyWindowLevel(isPinnedOnTop)
                     }
+                    AppLauncher.fulfillHUDFullScreenRequest(for: win)
                 }
             }
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isPortrait)
+        .animation(.easeInOut(duration: 0.3), value: groupedVendors.map(\.vendor))
+        .onChange(of: groupedVendors.map(\.vendor), initial: true) { _, vendors in
+            displayedVendorOrder = vendors
+        }
         .onAppear {
             if !isPreview {
                 applyWindowLevel(isPinnedOnTop)
@@ -398,224 +390,163 @@ struct MiniMonitorView: View {
         }
     }
 
-    // MARK: - Mode 1: High-Contrast Glanceable Vendor Cards (Quota-Powered)
+    // MARK: - Mode 1: Three Stacked Vendor Rows
 
     @ViewBuilder
     private func overviewGridView(scale: CGFloat) -> some View {
-        let content = ForEach(groupedVendors, id: \.vendor) { item in
-            let isActive = !item.procs.isEmpty
-            let isWaiting = item.waiting > 0
-            let isWorking = item.working > 0
-            let statusColor: Color = isWaiting
-                ? Color(hex: "FF9F0A") ?? .orange
-                : (isActive ? (Color(hex: "30D158") ?? .green) : Color.white.opacity(0.35))
-            let statusText: String = isWaiting
-                ? "응답 대기 \(item.waiting)"
-                : (isWorking ? "CPU 활동" : (isActive ? "실행 중" : "대기 중"))
-            let cardTintColor: Color = isWaiting ? .orange : (isActive ? item.vendor.accentColor : .white)
-            let pct = item.quota.usedPercent
-            let barRatio = item.quota.isOfficialQuota ? Double(pct) / 100.0 : 0
-            let barAccent: Color = pct >= 80 ? .orange : (pct > 0 || isActive ? cardTintColor : Color.white.opacity(0.2))
-            let topProcs = Array(item.procs.prefix(2))
-            let extraCount = max(0, item.procs.count - 2)
-
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                    selectedVendor = item.vendor
+        VStack(spacing: 12 * scale) {
+            if groupedVendors.isEmpty {
+                VStack(spacing: 12 * scale) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 40 * scale))
+                    Text("진행 중인 에이전트가 없습니다").font(.system(size: 25 * scale, weight: .heavy))
+                    Text("새 작업을 시작하면 자동으로 표시됩니다.").font(.system(size: 17 * scale))
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 11 * scale) {
-                    // Top Row: Large Vendor Icon + Vivid Status Pill Badge
-                    HStack(alignment: .center, spacing: 8 * scale) {
-                        VendorIconView(vendor: item.vendor, size: 52 * scale)
-                            .shadow(color: isActive ? item.vendor.accentColor.opacity(0.55) : .clear, radius: 10 * scale, y: 2 * scale)
-                        Spacer(minLength: 4 * scale)
-                        HStack(spacing: 6 * scale) {
-                            PulseStatusDot(color: statusColor, active: isActive)
-                                .scaleEffect(1.15 * scale)
-                                .frame(width: 16 * scale, height: 16 * scale)
-                            Text(statusText)
-                                .font(.system(size: 15 * scale, weight: .heavy))
-                                .foregroundStyle(isWaiting ? .black : (isActive ? .white : .white.opacity(0.5)))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 12 * scale)
-                        .padding(.vertical, 6 * scale)
-                        .background(
-                            isWaiting
-                                ? Color.orange
-                                : (isActive ? statusColor.opacity(0.28) : Color.white.opacity(0.08)),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    isWaiting ? Color.orange : (isActive ? statusColor.opacity(0.75) : Color.white.opacity(0.12)),
-                                    lineWidth: 1.2
+                .foregroundStyle(.white.opacity(0.65))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            ForEach(groupedVendors, id: \.vendor) { item in
+                let isActive = !item.procs.isEmpty
+                let latestProcess = item.selected
+                let completion = latestProcess.sessionActivity.updatedAt
+                let activity = HUDActivityState.resolve(process: latestProcess)
+                let quota = monitor.quotaUsage(for: item.vendor)
+                let isWaiting = activity == .waiting
+                let statusColor = activity.tint(accent: item.vendor.accentColor)
+                let statusText = activity.label
+                let cardTintColor = activity == .idle ? item.vendor.accentColor : statusColor
+                let pct = quota.usedPercent
+                let barRatio = quota.isOfficialQuota ? Double(pct) / 100.0 : 0
+                let barAccent: Color = pct >= 80 ? .orange : (pct > 0 || isActive ? cardTintColor : Color.white.opacity(0.2))
+                let cardLayout = isPortrait
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10 * scale))
+                    : AnyLayout(HStackLayout(spacing: 18 * scale))
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        selectedVendor = item.vendor
+                    }
+                } label: {
+                    cardLayout {
+                        VStack(alignment: .leading, spacing: 10 * scale) {
+                            HStack(spacing: 10 * scale) {
+                                VendorIconView(vendor: item.vendor, size: 34 * scale)
+                                    .shadow(color: isActive ? item.vendor.accentColor.opacity(0.55) : .clear, radius: 8 * scale)
+                                Text(item.vendor.rawValue)
+                                    .font(.system(size: 25 * scale, weight: .heavy))
+                                    .foregroundStyle(isActive ? .white : .white.opacity(0.58))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+
+                            HStack(spacing: 8 * scale) {
+                                HStack(spacing: 6 * scale) {
+                                    Image(systemName: activity.symbol)
+                                        .font(.system(size: 13 * scale, weight: .bold))
+                                    Text(statusText)
+                                        .font(.system(size: 13 * scale, weight: .heavy))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 9 * scale)
+                                .padding(.vertical, 5 * scale)
+                                .foregroundStyle(isWaiting ? .black : .white.opacity(isActive ? 1 : 0.5))
+                                .background(
+                                    isWaiting ? Color.orange : statusColor.opacity(isActive ? 0.24 : 0.1),
+                                    in: Capsule()
                                 )
+
+                                Text(isActive ? "\(item.procs.count) 세션" : "OFF")
+                                    .font(.system(size: 13 * scale, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(isActive ? item.vendor.accentColor : .white.opacity(0.28))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(width: isPortrait ? nil : 180 * scale, alignment: .leading)
+
+                        activeTopicBox(
+                            process: latestProcess,
+                            isActive: isActive,
+                            cardTintColor: cardTintColor,
+                            scale: scale
                         )
-                    }
+                        .layoutPriority(1)
 
-                    // Vendor Title + Giant Hero Session Count
-                    HStack(alignment: .firstTextBaseline, spacing: 8 * scale) {
-                        Text(item.vendor.rawValue)
-                            .font(.system(size: 30 * scale, weight: .heavy))
-                            .foregroundStyle(isActive ? .white : .white.opacity(0.58))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-
-                        Spacer(minLength: 4 * scale)
-
-                        if isActive {
-                            HStack(alignment: .firstTextBaseline, spacing: 3 * scale) {
-                                Text("\(item.procs.count)")
-                                    .font(.system(size: 34 * scale, weight: .black, design: .monospaced))
-                                    .foregroundStyle(isWaiting ? (Color(hex: "FF9F0A") ?? .orange) : item.vendor.accentColor)
-                                Text("세션")
-                                    .font(.system(size: 14 * scale, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.75))
+                        VStack(alignment: .leading, spacing: 7 * scale) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6 * scale) {
+                                Text(quota.percentLabel)
+                                    .font(.system(size: 28 * scale, weight: .black, design: .monospaced))
+                                    .foregroundStyle(pct > 0 ? .white : .white.opacity(0.45))
+                                Text(quota.shortWindow)
+                                    .font(.system(size: 13 * scale, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.65))
                             }
-                        } else {
-                            Text("OFF")
-                                .font(.system(size: 18 * scale, weight: .black, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.28))
-                        }
-                    }
 
-                    // Highlighted Current Topics Box (up to 2 active chats)
-                    activeTopicsBox(
-                        topProcs: topProcs,
-                        extraCount: extraCount,
-                        isActive: isActive,
-                        cardTintColor: cardTintColor,
-                        scale: scale
-                    )
-
-                    if let proc = topProcs.first, !proc.chatTurn.isEmpty {
-                        ChatPreviewLines(proc: proc, scale: scale * 0.78, isHUD: true, lineLimit: 1)
-                    }
-
-                    // Thick Quota Usage Bar + Weekly / 5-Hour % & Short Reset
-                    VStack(spacing: 8 * scale) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.14))
-                                Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [barAccent, barAccent.opacity(0.75)],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.14))
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [barAccent, barAccent.opacity(0.75)],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
                                         )
-                                    )
-                                    .frame(width: geo.size.width * barRatio)
+                                        .frame(width: geo.size.width * barRatio)
+                                }
                             }
-                        }
-                        .frame(height: 12 * scale)
+                            .frame(height: 8 * scale)
 
-                        HStack {
-                            Text("\(item.quota.shortWindow) \(item.quota.percentLabel)")
-                                .font(.system(size: 17 * scale, weight: .bold, design: .monospaced))
-                                .foregroundStyle(pct > 0 ? .white.opacity(0.95) : .white.opacity(0.45))
-                            Spacer()
-                            Text(item.quota.shortResetLabel)
-                                .font(.system(size: 14 * scale, weight: .semibold))
+                            Text(quota.shortResetLabel)
+                                .font(.system(size: 12 * scale, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.6))
                                 .lineLimit(1)
                         }
+                        .frame(width: isPortrait ? nil : 160 * scale, alignment: .leading)
                     }
+                    .padding(.horizontal, 18 * scale)
+                    .padding(.vertical, 12 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(
+                        LinearGradient(
+                            colors: isWaiting
+                                ? [Color.orange.opacity(0.30), Color.orange.opacity(0.10)]
+                                : (isActive
+                                    ? [item.vendor.accentColor.opacity(0.26), item.vendor.accentColor.opacity(0.08)]
+                                    : [Color.white.opacity(0.06), Color.white.opacity(0.03)]),
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 24 * scale, style: .continuous)
+                    )
+                    .overlay {
+                        HUDActivityBorder(state: activity, accent: item.vendor.accentColor, scale: scale, completion: completion)
+                    }
+                    .accessibilityValue(activity.label)
                 }
-                .padding(18 * scale)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(
-                    LinearGradient(
-                        colors: isWaiting
-                            ? [Color.orange.opacity(0.30), Color.orange.opacity(0.10)]
-                            : (isActive
-                                ? [item.vendor.accentColor.opacity(0.26), item.vendor.accentColor.opacity(0.08)]
-                                : [Color.white.opacity(0.06), Color.white.opacity(0.03)]),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 24 * scale, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24 * scale, style: .continuous)
-                        .strokeBorder(
-                            isWaiting
-                                ? Color.orange.opacity(0.95)
-                                : (isActive ? item.vendor.accentColor.opacity(0.8) : Color.white.opacity(0.12)),
-                            lineWidth: isActive ? 2.2 : 1.2
-                        )
-                )
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-        }
-
-        if isPortrait {
-            VStack(spacing: 14 * scale) { content }
-        } else {
-            HStack(spacing: 14 * scale) { content }
         }
     }
 
     @ViewBuilder
-    private func activeTopicsBox(
-        topProcs: [AgentProcess],
-        extraCount: Int,
+    private func activeTopicBox(
+        process: AgentProcess?,
         isActive: Bool,
         cardTintColor: Color,
         scale: CGFloat
     ) -> some View {
-        let isSingle = topProcs.count == 1
-        let barHeight: CGFloat = (isSingle ? 28 : 20) * scale
-        let titleSize: CGFloat = (isSingle ? 16 : 14.5) * scale
-
-        VStack(alignment: .leading, spacing: 6 * scale) {
-            if topProcs.isEmpty {
-                HStack(spacing: 8 * scale) {
-                    RoundedRectangle(cornerRadius: 2 * scale)
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 4 * scale, height: 22 * scale)
-                    Text("열린 세션 없음")
-                        .font(.system(size: 15 * scale, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.35))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                ForEach(Array(topProcs.enumerated()), id: \.element.id) { idx, proc in
-                    let rowColor: Color = proc.activityState == .waiting
-                        ? (Color(hex: "FF9F0A") ?? .orange)
-                        : (proc.activityState == .working ? (Color(hex: "30D158") ?? .green) : cardTintColor)
-                    if idx > 0 {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.10))
-                            .frame(height: 1)
-                    }
-                    HStack(spacing: 8 * scale) {
-                        RoundedRectangle(cornerRadius: 2 * scale)
-                            .fill(rowColor)
-                            .frame(width: 4 * scale, height: barHeight)
-                        Text(proc.displayTitle)
-                            .font(.system(size: titleSize, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.93))
-                            .lineLimit(isSingle ? 2 : 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if idx == topProcs.count - 1 && extraCount > 0 {
-                            Text("+\(extraCount)")
-                                .font(.system(size: 12 * scale, weight: .bold, design: .monospaced))
-                                .foregroundStyle(cardTintColor)
-                                .padding(.horizontal, 6 * scale)
-                                .padding(.vertical, 2 * scale)
-                                .background(cardTintColor.opacity(0.18), in: Capsule())
-                        }
-                    }
-                }
-            }
+        HStack(spacing: 8 * scale) {
+            RoundedRectangle(cornerRadius: 2 * scale)
+                .fill(process?.activityState == .working ? .green : cardTintColor)
+                .frame(width: 4 * scale, height: 28 * scale)
+            Text(process?.displayTitle ?? "열린 세션 없음")
+                .font(.system(size: 25 * scale, weight: .heavy))
+                .foregroundStyle(.white.opacity(isActive ? 0.93 : 0.35))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12 * scale)
-        .padding(.vertical, 9 * scale)
+        .padding(.vertical, 4 * scale)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .background(
             isActive ? Color.black.opacity(0.38) : Color.white.opacity(0.03),
@@ -632,89 +563,94 @@ struct MiniMonitorView: View {
     private func usageHudView(scale: CGFloat) -> some View {
         VStack(spacing: 14 * scale) {
             ForEach(usageOrderedVendors, id: \.self) { vendor in
-                let quota = monitor.quotaUsage(for: vendor)
-                let pct = quota.usedPercent
-                let share = pct > 0 ? min(1.0, max(0.05, Double(pct) / 100.0)) : 0.0
-                let accent: Color = pct >= 80 ? (Color(hex: "FF9F0A") ?? .orange) : vendor.accentColor
-
-                VStack(alignment: .leading, spacing: 12 * scale) {
-                    HStack(spacing: 14 * scale) {
-                        VendorIconView(vendor: vendor, size: 42 * scale)
-                        VStack(alignment: .leading, spacing: 4 * scale) {
-                            HStack(spacing: 8 * scale) {
-                                Text(vendor.rawValue)
-                                    .font(.system(size: 25 * scale, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                Text(quota.windowLabel)
-                                    .font(.system(size: 13 * scale, weight: .bold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10 * scale)
-                                    .padding(.vertical, 3 * scale)
-                                    .background(
-                                        (quota.isFiveHourWindow ? Color.blue.opacity(0.32) : Color.white.opacity(0.14)),
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(quota.isFiveHourWindow ? (Color(hex: "93C5FD") ?? .blue) : .white.opacity(0.85))
-                            }
-                            Text(quota.statusLabel)
-                                .font(.system(size: 15 * scale, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.68))
-                                .lineLimit(1)
-                            if vendor == .gemini {
-                                if let percent = quota.weeklyUsedPercent {
-                                    Text("주간 \(percent)% 사용" + (!quota.isStale ? quota.weeklyResetText.map { " · \($0)" } ?? "" : ""))
-                                        .lineLimit(1)
-                                } else {
-                                    Link("Gemini 웹 사용량 확인", destination: GeminiAppUsage.website)
-                                }
-                            }
-                        }
-                        Spacer()
-                        Text(quota.percentLabel)
-                            .font(.system(size: 34 * scale, weight: .black, design: .monospaced))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(quota.isOfficialQuota && pct > 0 ? accent : .white.opacity(0.45))
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.14))
-                            if share > 0 {
-                                Capsule().fill(accent)
-                                    .frame(width: geo.size.width * share)
-                            }
-                        }
-                    }
-                    .frame(height: 16 * scale)
-                }
-                .padding(.horizontal, 20 * scale)
-                .padding(.vertical, 16 * scale)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    LinearGradient(
-                        colors: pct > 0
-                            ? [accent.opacity(0.24), accent.opacity(0.07)]
-                            : [Color.white.opacity(0.06), Color.white.opacity(0.03)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 20 * scale, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20 * scale, style: .continuous)
-                        .strokeBorder(pct > 0 ? accent.opacity(0.7) : Color.white.opacity(0.14), lineWidth: 1.8)
-                )
+                usageVendorCard(vendor, scale: scale)
             }
         }
+    }
+
+    private func usageVendorCard(_ vendor: AgentVendor, scale: CGFloat) -> some View {
+        let quota = monitor.quotaUsage(for: vendor)
+        let pct = quota.usedPercent
+        let share = pct > 0 ? min(1.0, max(0.05, Double(pct) / 100.0)) : 0.0
+        let accent: Color = pct >= 80 ? (Color(hex: "FF9F0A") ?? .orange) : vendor.accentColor
+        let weeklyResetSuffix = quota.isStale ? "" : (quota.weeklyResetText.map { " · \($0)" } ?? "")
+
+        return VStack(alignment: .leading, spacing: 12 * scale) {
+            HStack(spacing: 14 * scale) {
+                VendorIconView(vendor: vendor, size: 42 * scale)
+                VStack(alignment: .leading, spacing: 4 * scale) {
+                    HStack(spacing: 8 * scale) {
+                        Text(vendor.rawValue)
+                            .font(.system(size: 25 * scale, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(quota.windowLabel)
+                            .font(.system(size: 13 * scale, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 10 * scale)
+                            .padding(.vertical, 3 * scale)
+                            .background(
+                                (quota.isFiveHourWindow ? Color.blue.opacity(0.32) : Color.white.opacity(0.14)),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(quota.isFiveHourWindow ? (Color(hex: "93C5FD") ?? .blue) : .white.opacity(0.85))
+                    }
+                    Text(quota.statusLabel)
+                        .font(.system(size: 15 * scale, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                    if vendor == .gemini {
+                        if let percent = quota.weeklyUsedPercent {
+                            Text("주간 \(percent)% 사용" + weeklyResetSuffix)
+                                .lineLimit(1)
+                        } else {
+                            Link("Gemini 웹 사용량 확인", destination: GeminiAppUsage.website)
+                        }
+                    }
+                }
+                Spacer()
+                Text(quota.percentLabel)
+                    .font(.system(size: 34 * scale, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(quota.isOfficialQuota && pct > 0 ? accent : .white.opacity(0.45))
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.14))
+                    if share > 0 {
+                        Capsule().fill(accent)
+                            .frame(width: geo.size.width * share)
+                    }
+                }
+            }
+            .frame(height: 16 * scale)
+        }
+        .padding(.horizontal, 20 * scale)
+        .padding(.vertical, 16 * scale)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: pct > 0
+                    ? [accent.opacity(0.24), accent.opacity(0.07)]
+                    : [Color.white.opacity(0.06), Color.white.opacity(0.03)],
+                startPoint: .leading,
+                endPoint: .trailing
+            ),
+            in: RoundedRectangle(cornerRadius: 20 * scale, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20 * scale, style: .continuous)
+                .strokeBorder(pct > 0 ? accent.opacity(0.7) : Color.white.opacity(0.14), lineWidth: 1.8)
+        )
     }
 
     // MARK: - Mode 3: Single-Agent Focus Mode (Giant Telemetry)
 
     private func focusHudView(scale: CGFloat) -> some View {
-        let procs = monitor.agentProcesses
+        let procs = groupedVendors.map(\.selected)
         return Group {
             if procs.isEmpty {
                 VStack(spacing: 12 * scale) {
@@ -730,7 +666,7 @@ struct MiniMonitorView: View {
                 let safeIdx = procs.firstIndex { $0.id == focusedProcessID } ?? 0
                 let proc = procs[safeIdx]
                 let isWaiting = proc.activityState == .waiting
-                let statusColor: Color = isWaiting ? .orange : (Color(hex: "30D158") ?? .green)
+                let statusColor = proc.activityState.color
                 let quota = monitor.quotaUsage(for: proc.vendor)
 
                 VStack(alignment: .leading, spacing: 18 * scale) {
@@ -755,19 +691,10 @@ struct MiniMonitorView: View {
                     }
 
                     Text(proc.displayTitle)
-                        .font(.system(size: 26 * scale, weight: .bold))
+                        .font(.system(size: 32 * scale, weight: .heavy))
                         .foregroundStyle(.white)
                         .lineLimit(2)
 
-                    ChatPreviewLines(proc: proc, scale: scale, isHUD: true, lineLimit: 2)
-                    if proc.chatTurn.isEmpty,
-                       proc.bundleIdentifier == GeminiDesktopChat.bundleID,
-                       let help = monitor.geminiPreviewHint {
-                        Text(help)
-                            .font(.system(size: 13 * scale))
-                            .foregroundStyle(.white.opacity(0.72))
-                            .lineLimit(2)
-                    }
 
                     HStack(spacing: 24 * scale) {
                         Label("\(quota.shortWindow) \(quota.percentLabel) · \(quota.shortResetLabel)", systemImage: "sparkles")
@@ -845,7 +772,7 @@ struct MiniMonitorView: View {
 
     @ViewBuilder
     private func vendorDrilldownView(_ v: AgentVendor, scale: CGFloat) -> some View {
-        let list = monitor.agentProcesses.filter { $0.vendor == v }
+        let list = monitor.hudSessionProcesses.filter { $0.vendor == v }
         if list.isEmpty {
             Text("현재 실행 중인 \(v.rawValue) 프로세스/탭이 없습니다.")
                 .font(.system(size: 22 * scale, weight: .bold))
@@ -856,21 +783,20 @@ struct MiniMonitorView: View {
                 VStack(spacing: 10 * scale) {
                     ForEach(list) { proc in
                         let isWaiting = proc.activityState == .waiting
-                        let badgeColor: Color = isWaiting ? .orange : (Color(hex: "30D158") ?? .green)
+                        let badgeColor = proc.activityState.color
                         Button { monitor.focusProcess(proc) } label: {
                             HStack(spacing: 14 * scale) {
-                                PulseStatusDot(color: badgeColor, active: true)
+                                PulseStatusDot(color: badgeColor, active: proc.activityState.isLiveWork)
                                     .scaleEffect(1.35 * scale)
                                 VStack(alignment: .leading, spacing: 4 * scale) {
                                     Text(proc.displayTitle)
-                                        .font(.system(size: 20 * scale, weight: .bold))
+                                        .font(.system(size: 24 * scale, weight: .heavy))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                     Text(proc.sourceBadge)
                                         .font(.system(size: 16 * scale, weight: .medium))
                                         .foregroundStyle(.white.opacity(0.65))
                                         .lineLimit(1)
-                                    ChatPreviewLines(proc: proc, scale: scale, isHUD: true, lineLimit: 2)
                                 }
                                 Spacer()
                                 Text(proc.activityState.rawValue)

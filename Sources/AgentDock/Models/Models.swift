@@ -75,6 +75,7 @@ enum AgentVendor: String, Codable, CaseIterable, Identifiable, Sendable {
     case gemini = "Gemini"
     case claude = "Claude"
     case codex = "Codex"
+    case orca = "Orca"
     case chatgpt = "ChatGPT"
     case cursor = "Cursor"
     case windsurf = "Windsurf"
@@ -88,6 +89,7 @@ enum AgentVendor: String, Codable, CaseIterable, Identifiable, Sendable {
         case .gemini: return Color(hex: "4285F4") ?? .blue
         case .claude: return Color(hex: "D97757") ?? .orange
         case .codex: return Color(hex: "5B6CFF") ?? .indigo
+        case .orca: return Color(hex: "0EA5A4") ?? .teal
         case .chatgpt: return Color(hex: "10A37F") ?? .teal
         case .cursor: return Color(hex: "6366F1") ?? .indigo
         case .windsurf: return Color(hex: "06B6D4") ?? .cyan
@@ -102,6 +104,7 @@ enum AgentVendor: String, Codable, CaseIterable, Identifiable, Sendable {
         case .gemini: return "sparkles"
         case .claude: return "brain.head.profile"
         case .codex: return "curlybraces"
+        case .orca: return "fish.fill"
         case .chatgpt: return "bubble.left.and.text.bubble.right.fill"
         case .cursor: return "cursorarrow.rays"
         case .windsurf: return "wind"
@@ -118,28 +121,38 @@ enum ProcessSourceKind: String, Codable {
     case desktopApp = "데스크탑 앱"
 }
 
-enum AgentActivityState: String, Codable {
-    case working = "CPU 활동 감지"
+enum AgentActivityState: String, Codable, Sendable {
+    case working = "작업 중"
     case waiting = "입력 대기"
-    case idle = "실행 중"
+    case idle = "대기 중"
+    case completed = "답변 완료"
+    case interrupted = "중단됨"
+    case failed = "오류"
+    case unknown = "상태 확인 불가"
+
+    var isLiveWork: Bool { self == .working || self == .waiting }
+    var isTerminal: Bool { self == .completed || self == .interrupted || self == .failed }
 
     var color: Color {
         switch self {
         case .working: return .green
         case .waiting: return .orange
-        case .idle: return .secondary
+        case .completed: return .green
+        case .interrupted: return .yellow
+        case .failed: return .red
+        case .idle, .unknown: return .secondary
         }
     }
 }
 
 struct AgentProcess: Identifiable, Hashable {
-    let id: String
+    var id: String
     let pid: Int32
     let name: String
     let vendor: AgentVendor
     let sourceKind: ProcessSourceKind
     let sourceBadge: String
-    let activityState: AgentActivityState
+    var activityState: AgentActivityState
     let cpuPercent: Double
     let memoryMB: Double
     let elapsedTime: String
@@ -161,6 +174,8 @@ struct AgentProcess: Identifiable, Hashable {
     var gitBranch: String? = nil
     var elapsedSeconds: Int = Int.max
     var lastActiveAt: Date = Date()
+    var sessionActivity = SessionActivity()
+    var activitySessionKey: String? = nil
 
     /// 사용자에게 가장 먼저 보여줄 식별 제목 (실제 채팅 주제/창 제목 우선)
     var displayTitle: String {
@@ -187,6 +202,7 @@ struct AgentProcess: Identifiable, Hashable {
     }
 
     var focusActionTooltip: String {
+        if vendor == .orca { return "Orca 앱으로 이동합니다." }
         switch sourceKind {
         case .browserTab: return "이 채팅이 열려 있는 \(browserName ?? "브라우저") 탭으로 이동합니다."
         case .desktopApp: return "\(name) 앱 창으로 이동합니다."
@@ -207,6 +223,7 @@ struct DetectedLocalSession: Identifiable, Hashable, Sendable {
     var turn = ChatTurnPreview()
     var isDesktopRecording = false
     var latestReplyCompletedAt: Date? = nil
+    var activity = SessionActivity()
 
     var conversationKey: String {
         if let sessionId, let uuid = UUID(uuidString: sessionId) {

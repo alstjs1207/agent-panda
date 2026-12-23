@@ -41,34 +41,10 @@ struct ChatLogPreview {
     var isSubagent = false
     var isDesktopRecording = false
     var latestReplyCompletedAt: Date?
+    var activity = SessionActivity()
 
     static func read(_ file: URL, vendor: AgentVendor) -> ChatLogPreview {
-        var head: [Data] = []
-        var tail: [Data] = []
-        if let handle = try? FileHandle(forReadingFrom: file) {
-            defer { try? handle.close() }
-            let size = (try? handle.seekToEnd()) ?? 0
-            try? handle.seek(toOffset: 0)
-            if size < 1_048_576 {
-                if let bytes = try? handle.readToEnd() { head = bytes.split(separator: 10) }
-            } else {
-                if let bytes = try? handle.read(upToCount: 262_144) {
-                    head = Array(bytes.split(separator: 10).dropLast())
-                }
-                try? handle.seek(toOffset: size - 786_432)
-                if let bytes = try? handle.readToEnd() {
-                    tail = Array(bytes.split(separator: 10).dropFirst())
-                }
-            }
-        }
-        var preview = ChatLogPreview()
-        preview.consume(head, vendor: vendor)
-        if !tail.isEmpty {
-            // A question at the start of a long log may belong to a different turn.
-            preview.turn = ChatTurnPreview()
-            preview.consume(tail, vendor: vendor)
-        }
-        return preview
+        SessionLogReader.read(file, vendor: vendor)
     }
 
     mutating func consume(_ lines: [Data], vendor: AgentVendor) {
@@ -87,6 +63,7 @@ struct ChatLogPreview {
                 } else if type == "response_item", payload["type"] as? String == "message" {
                     recordMessage(role: payload["role"] as? String, body: payload["content"], phase: payload["phase"] as? String)
                 } else if type == "event_msg" {
+                    consumeCodexActivity(payload, timestamp: record["timestamp"])
                     switch payload["type"] as? String {
                     case "user_message": recordMessage(role: "user", body: payload["message"])
                     case "agent_message": recordMessage(role: "assistant", body: payload["message"], phase: payload["phase"] as? String)
@@ -102,6 +79,7 @@ struct ChatLogPreview {
             } else if vendor == .claude {
                 guard record["isSidechain"] as? Bool != true else { continue }
                 if record["entrypoint"] as? String == "claude-desktop" { isDesktopRecording = true }
+                consumeClaudeActivity(record)
                 directory = directory ?? record["cwd"] as? String
                 sessionID = sessionID ?? record["sessionId"] as? String
                 if type == "custom-title" {
@@ -120,6 +98,65 @@ struct ChatLogPreview {
                         recordCompletion(rfc3339: record["timestamp"] as? String)
                     }
                 }
+            }
+        }
+    }
+
+    private mutating func consumeCodexActivity(_ payload: [String: Any], timestamp: Any?) {
+        guard let kind = payload["type"] as? String else { return }
+        let turn = payload["turn_id"] as? String
+        if let root = payload["root_turn_id"] as? String, let turn, root != turn { return }
+        let date = SessionActivity.date(timestamp)
+        switch kind {
+        case "task_started":
+            activity.record(.working, at: date, turnID: turn, startsTurn: true)
+        case "task_complete":
+            activity.record(.completed, at: date, turnID: turn)
+        case "turn_aborted":
+            activity.record(.interrupted, at: date, turnID: turn)
+        case "turn_failed":
+            activity.record(.failed, at: date, turnID: turn)
+        default: break
+        }
+    }
+
+    private mutating func consumeClaudeActivity(_ record: [String: Any]) {
+        guard record["isMeta"] as? Bool != true else { return }
+        let date = SessionActivity.date(record["timestamp"])
+        let type = record["type"] as? String
+        if record["isApiErrorMessage"] as? Bool == true {
+            activity.record(.failed, at: date)
+            return
+        }
+        if type == "system" {
+            switch record["subtype"] as? String {
+            case "permission_request": activity.record(.waiting, at: date)
+            case "turn_aborted": activity.record(.interrupted, at: date)
+            default: break
+            }
+            return
+        }
+        guard let message = record["message"] as? [String: Any] else { return }
+        if type == "user" {
+            let blocks = message["content"] as? [[String: Any]]
+            let text = (message["content"] as? String)
+                ?? blocks?.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: " ")
+            if text?.hasPrefix("[Request interrupted by user") == true {
+                activity.record(.interrupted, at: date)
+            } else if blocks?.contains(where: { $0["type"] as? String == "tool_result" }) == true {
+                // Tool results continue the same turn, rather than starting another user request.
+                activity.record(.working, at: date)
+            } else if ChatTurnPreview.snippet(text) != nil {
+                let turn = (record["promptId"] ?? record["turnPromptId"] ?? record["uuid"]) as? String
+                activity.record(.working, at: date, turnID: turn, startsTurn: true)
+            }
+        } else if type == "assistant" {
+            switch message["stop_reason"] as? String {
+            case "end_turn", "stop_sequence": activity.record(.completed, at: date)
+            case "tool_use", "pause_turn": activity.record(.working, at: date)
+            case "max_tokens", "model_context_window_exceeded": activity.record(.interrupted, at: date)
+            case "refusal": activity.record(.failed, at: date)
+            default: break
             }
         }
     }
@@ -187,7 +224,7 @@ enum ChatActivityLink {
     }
 
     static func cli(vendor: AgentVendor, commandLine: String, directory: String?, startedAt: Date?,
-                    sessions: [DetectedLocalSession]) -> Match? {
+                    sessions: [DetectedLocalSession], openFiles: Set<String> = []) -> Match? {
         let candidates = sessions.filter { $0.vendor == vendor }
         let arguments = commandLine.split(whereSeparator: \.isWhitespace).prefix { $0 != "--" }
         let optionIDs = arguments.indices.dropFirst().compactMap { index -> UUID? in
@@ -203,6 +240,8 @@ enum ChatActivityLink {
         }) {
             return Match(session: session, isExact: true)
         }
+        let open = candidates.filter { openFiles.contains($0.id) }
+        if open.count == 1, let session = open.first { return Match(session: session, isExact: true) }
         guard let directory else { return nil }
         let path = URL(filePath: directory).standardizedFileURL.resolvingSymlinksInPath().path
         return candidates.filter { record in
