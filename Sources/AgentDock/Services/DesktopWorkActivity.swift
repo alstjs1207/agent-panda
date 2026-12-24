@@ -14,7 +14,7 @@ enum DesktopWorkActivity {
     }
 
     static func read(pid: Int32, vendor: AgentVendor, expectedTitle: String?) -> AgentActivityState? {
-        guard vendor != .gemini, AXIsProcessTrusted(), let expectedTitle,
+        guard vendor != .gemini, vendor != .orca, AXIsProcessTrusted(), let expectedTitle,
               let window = DesktopChatAccessibility.window(pid: pid, timeout: 0.15),
               DesktopChatAccessibility.attribute(window, kAXTitleAttribute) as? String == expectedTitle else { return nil }
         var labels: [String] = []

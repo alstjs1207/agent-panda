@@ -40,6 +40,7 @@ struct ChatLogPreview {
     var sessionID: String?
     var isSubagent = false
     var isDesktopRecording = false
+    var isOrcaRecording = false
     var latestReplyCompletedAt: Date?
     var activity = SessionActivity()
 
@@ -59,7 +60,9 @@ struct ChatLogPreview {
                     isSubagent = payload["parent_thread_id"] is String
                         || (payload["source"] as? [String: Any])?["subagent"] != nil
                         || payload["thread_source"] as? String == "guardian_review"
-                    isDesktopRecording = (payload["originator"] as? String)?.lowercased() == "codex desktop"
+                    let originator = (payload["originator"] as? String)?.lowercased()
+                    isDesktopRecording = originator == "codex desktop"
+                    isOrcaRecording = originator == "orca_desktop"
                 } else if type == "response_item", payload["type"] as? String == "message" {
                     recordMessage(role: payload["role"] as? String, body: payload["content"], phase: payload["phase"] as? String)
                 } else if type == "event_msg" {
@@ -210,7 +213,7 @@ enum ChatActivityLink {
     }
 
     static func desktop(vendor: AgentVendor, windowTitle: String?, sessions: [DetectedLocalSession]) -> Match? {
-        let recent = sessions.filter { $0.vendor == vendor && !$0.turn.isEmpty }.sorted {
+        let recent = sessions.filter { $0.vendor == vendor && !$0.isOrcaRecording && !$0.turn.isEmpty }.sorted {
             if $0.isDesktopRecording != $1.isDesktopRecording { return $0.isDesktopRecording }
             return $0.modifiedAt > $1.modifiedAt
         }
@@ -245,7 +248,7 @@ enum ChatActivityLink {
         guard let directory else { return nil }
         let path = URL(filePath: directory).standardizedFileURL.resolvingSymlinksInPath().path
         return candidates.filter { record in
-            !record.isDesktopRecording && !record.turn.isEmpty
+            !record.isDesktopRecording && !record.isOrcaRecording && !record.turn.isEmpty
                 && URL(filePath: record.path).standardizedFileURL.resolvingSymlinksInPath().path == path
                 && startedAt.map { record.modifiedAt >= $0.addingTimeInterval(-5) } != false
         }.max(by: { $0.modifiedAt < $1.modifiedAt }).map { Match(session: $0, isExact: false) }

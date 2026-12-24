@@ -56,14 +56,41 @@ struct DesktopWidgetView: View {
 
             Divider()
 
+            if let proposal = monitor.companionProposals.first {
+                Button {
+                    monitor.presentCompanionProposal(id: proposal.id)
+                    openWindow(id: "mini-monitor")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "bubble.left.fill").foregroundStyle(.orange)
+                        Text("래서판다가 물어볼 게 있어요 · \(monitor.companionProposals.count)건")
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.caption.bold())
+                    .padding(8)
+                    .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+            }
+
             let chats = WidgetChat.current(in: monitor.agentProcesses)
-            if chats.isEmpty {
+            let visibleChats = [AgentVendor.gemini, .codex, .claude].compactMap { vendor -> WidgetChat? in
+                if let chat = chats.first(where: { $0.id == vendor }) { return chat }
+                guard let app = monitor.agentProcesses.first(where: {
+                    $0.vendor == vendor && $0.sourceKind == .desktopApp
+                }) else { return nil }
+                return WidgetChat(process: app, title: "앱 실행 중 · 대화 제목 미확인")
+            }
+            if visibleChats.isEmpty {
                 Text("열린 채팅 없음")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 3) {
-                    ForEach(chats) { chat in
+                    ForEach(visibleChats) { chat in
                         chatRow(chat)
                     }
                 }

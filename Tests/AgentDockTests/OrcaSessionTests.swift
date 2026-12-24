@@ -33,19 +33,19 @@ struct OrcaSessionTests {
         #expect(try OrcaSessionReader.decode(envelope([])).isEmpty)
     }
 
-    @Test func fiveSecondScheduleDoesNotOverlapOrDoubleThePollingInterval() {
+    @Test func twoSecondScheduleDoesNotOverlapOrDoubleThePollingInterval() {
         var schedule = OrcaPollingSchedule()
         let allowed1 = schedule.begin(now: now)
         #expect(allowed1)
         let allowed2 = schedule.begin(now: now.addingTimeInterval(10))
         #expect(!allowed2)
         schedule.finish(succeeded: true, now: now.addingTimeInterval(0.2))
-        let allowed3 = schedule.begin(now: now.addingTimeInterval(4.9))
+        let allowed3 = schedule.begin(now: now.addingTimeInterval(1.9))
         #expect(!allowed3)
-        let allowed4 = schedule.begin(now: now.addingTimeInterval(5))
+        let allowed4 = schedule.begin(now: now.addingTimeInterval(2))
         #expect(allowed4)
-        schedule.finish(succeeded: true, now: now.addingTimeInterval(5.2))
-        let allowed5 = schedule.begin(now: now.addingTimeInterval(10))
+        schedule.finish(succeeded: true, now: now.addingTimeInterval(2.2))
+        let allowed5 = schedule.begin(now: now.addingTimeInterval(4))
         #expect(allowed5)
     }
 

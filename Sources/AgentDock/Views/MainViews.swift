@@ -487,7 +487,9 @@ struct HomeScreen: View {
                                     VendorIconView(vendor: vendor, size: 34)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(vendor.rawValue).font(.subheadline.bold())
-                                        Text(procs.isEmpty ? "실행 중인 세션 없음" : "\(procs.count)개 활성 세션")
+                                        Text(procs.isEmpty
+                                             ? (monitor.isScanning ? "감지 중…" : "실행 중인 앱·세션 없음")
+                                             : "\(procs.count)개 실행 감지")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -502,7 +504,7 @@ struct HomeScreen: View {
                                 }
 
                                 if procs.isEmpty {
-                                    Text("터미널 또는 앱을 열면 자동 감지됩니다.")
+                                    Text(monitor.isScanning ? "앱과 프로세스를 확인하고 있습니다." : "터미널 또는 앱을 열면 자동 감지됩니다.")
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                         .padding(.vertical, 6)
@@ -1033,7 +1035,7 @@ private struct ChatProcessRow: View {
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            Text(proc.activityState.rawValue)
+                            Text(proc.activityLabel)
                                 .font(.system(size: 10, weight: .semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(proc.activityState.color.opacity(0.16), in: Capsule())

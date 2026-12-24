@@ -22,7 +22,13 @@ final class ProcessMonitor: ObservableObject {
     @Published var navigationError: String?
     @Published private(set) var geminiPreviewHint: String?
     @Published private(set) var pendingWidgetReplies: Set<AgentVendor> = []
+    @Published private(set) var companionEnabled = (UserDefaults.standard.object(forKey: "companionSuggestionsEnabled") as? Bool) ?? true
+    @Published private(set) var companionProposals: [CompanionProposal] = []
+    @Published private(set) var presentedCompanionProposal: CompanionProposal?
     private var widgetReplyObserver = WidgetReplyObserver()
+    private var companionDetector = CompanionProposalDetector()
+    private var companionHUDVisible = false
+    private var lastAutomaticCompanionQuestionAt = Date.distantPast
     private var desktopAndCLI: [AgentProcess] = []
     private var webTabs: [AgentProcess] = []
     private var orcaStore = OrcaSessionStore()
@@ -100,9 +106,91 @@ final class ProcessMonitor: ObservableObject {
         SessionActivityResolver.hudProcesses(agentProcesses, sessions: detectedLocalSessions, now: lastUpdated)
     }
 
+    func setCompanionEnabled(_ enabled: Bool) {
+        guard companionEnabled != enabled else { return }
+        companionEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "companionSuggestionsEnabled")
+        companionDetector.reset()
+        companionProposals = []
+        presentedCompanionProposal = nil
+    }
+
+    func setCompanionHUDVisible(_ visible: Bool) {
+        companionHUDVisible = visible
+        if !visible { presentedCompanionProposal = nil }
+    }
+
+    func presentCompanionProposal(id: String) {
+        guard companionEnabled, let proposal = companionProposals.first(where: { $0.id == id }) else { return }
+        presentedCompanionProposal = proposal
+    }
+
+    func presentCompanionPreview() {
+        presentedCompanionProposal = .preview()
+    }
+
+    func deferCompanionProposal(id: String) {
+        if presentedCompanionProposal?.id == id { presentedCompanionProposal = nil }
+    }
+
+    func dismissCompanionProposal(id: String) {
+        companionProposals.removeAll { $0.id == id }
+        deferCompanionProposal(id: id)
+    }
+
+    @discardableResult
+    func approveCompanionProposal(id: String) -> Bool {
+        if presentedCompanionProposal?.id == id,
+           presentedCompanionProposal?.isPreview == true {
+            presentedCompanionProposal = nil
+            return true
+        }
+        let now = Date()
+        guard let proposal = companionProposals.first(where: { $0.id == id }),
+              proposal.expiresAt > now,
+              let process = hudSessionProcesses.first(where: proposal.matches) else {
+            dismissCompanionProposal(id: id)
+            navigationError = "대화 상태가 바뀌었습니다. 현재 목록을 확인해 주세요."
+            return false
+        }
+        dismissCompanionProposal(id: id)
+        focusProcess(process)
+        return true
+    }
+
+    private func observeCompanion(now: Date = Date()) {
+        let processes = hudSessionProcesses
+        let proposals = companionDetector.observe(processes, now: now)
+        let retained = companionProposals.filter { proposal in
+            proposal.expiresAt > now && processes.contains(where: proposal.matches)
+        }
+        if !companionEnabled {
+            if !companionProposals.isEmpty { companionProposals = [] }
+            presentedCompanionProposal = nil
+            return
+        }
+        let existing = Set(retained.map(\.id))
+        let additions = proposals.filter { !existing.contains($0.id) }
+        let updated = Array((retained + additions).sorted {
+            if $0.kind.priority != $1.kind.priority { return $0.kind.priority < $1.kind.priority }
+            return $0.createdAt > $1.createdAt
+        }.prefix(8))
+        if updated != companionProposals { companionProposals = updated }
+        if let presentedCompanionProposal, !presentedCompanionProposal.isPreview,
+           !updated.contains(presentedCompanionProposal) {
+            self.presentedCompanionProposal = nil
+        }
+        if companionHUDVisible, presentedCompanionProposal == nil,
+           now.timeIntervalSince(lastAutomaticCompanionQuestionAt) >= 30,
+           let next = additions.first(where: { updated.contains($0) }) {
+            presentedCompanionProposal = next
+            lastAutomaticCompanionQuestionAt = now
+        }
+    }
+
     func startPolling(interval: TimeInterval = 2.0) {
         orcaTimer?.invalidate()
-        orcaTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        orcaTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshOrcaSessions() }
         }
         refreshOrcaSessions()
@@ -231,9 +319,13 @@ final class ProcessMonitor: ObservableObject {
                     let direct = app.bundleId == GeminiDesktopChat.bundleID
                         ? GeminiDesktopChat.frontChatTitle(pid: app.pid)
                         : DesktopChatAccessibility.frontWindowTitle(pid: app.pid)
-                    let titles = [direct, windowTitlesByPID[app.pid], axTitlesByName[app.name]]
-                    let cleanedTopic = titles.lazy.compactMap { Self.cleanChatTitle($0, vendor: vendor) }.first
-                    let rawTarget = direct ?? windowTitlesByPID[app.pid] ?? axTitlesByName[app.name]
+                    let titles = [windowTitlesByPID[app.pid], direct, axTitlesByName[app.name]]
+                    let resolvedTitle = titles.lazy.compactMap { raw -> (raw: String, cleaned: String)? in
+                        guard let raw, let cleaned = Self.cleanChatTitle(raw, vendor: vendor) else { return nil }
+                        return (raw, cleaned)
+                    }.first
+                    let cleanedTopic = resolvedTitle?.cleaned
+                    let rawTarget = resolvedTitle?.raw ?? direct ?? windowTitlesByPID[app.pid] ?? axTitlesByName[app.name]
                     let chatMatch = ChatActivityLink.desktop(vendor: vendor, windowTitle: cleanedTopic, sessions: localSessions)
                     let name = app.bundleId == "com.openai.codex" || app.name.isEmpty ? vendor.rawValue : app.name
 
@@ -377,12 +469,12 @@ final class ProcessMonitor: ObservableObject {
                 guard let self else { return }
                 // Diff-before-Publish: 변경이 있을 때만 @Published 갱신해 불필요한 SwiftUI 리렌더링 방지
                 self.desktopAndCLI = detected
-                self.publishProcesses()
                 if self.detectedLocalSessions != localSessions {
                     self.detectedLocalSessions = localSessions
                     let replies = self.widgetReplyObserver.completedDesktopReplies(in: localSessions)
                     self.noticeWidgetReplies(replies)
                 }
+                self.publishProcesses()
                 if self.runningAppNamesLowercased != appNames {
                     self.runningAppNamesLowercased = appNames
                 }
@@ -532,6 +624,7 @@ final class ProcessMonitor: ObservableObject {
             return $0.id < $1.id
         }
         if combined != agentProcesses { agentProcesses = combined }
+        observeCompanion()
     }
 
     func isAppRunning(_ app: ManagedApp) -> Bool {
@@ -637,19 +730,23 @@ final class ProcessMonitor: ObservableObject {
                 try BrowserTabs.focus(tab)
             }
         } else if process.sourceKind == .desktopApp {
-            if process.isLinkedToLiveSession, let session = process.linkedSession,
-               session.vendor == .codex || (session.vendor == .claude && session.isDesktopRecording) {
-                openRecording(session)
-                return
-            }
             guard let app = NSRunningApplication(processIdentifier: process.pid),
                   app.bundleIdentifier == process.bundleIdentifier else {
                 navigationError = "대화 앱이 종료되었습니다. 목록을 새로고침해 주세요."
                 return
             }
+            if process.vendor == .orca {
+                app.unhide()
+                app.activate()
+                return
+            }
+            if process.isLinkedToLiveSession, let session = process.linkedSession,
+               session.vendor == .codex || (session.vendor == .claude && session.isDesktopRecording) {
+                openRecording(session)
+                return
+            }
             app.unhide()
             app.activate()
-            if process.vendor == .orca { return }
             navigate { try ChatNavigation.focusDesktopWindow(pid: process.pid, title: process.desktopWindowTitle) }
         } else {
             navigate {
@@ -666,6 +763,16 @@ final class ProcessMonitor: ObservableObject {
 
     func openRecording(_ session: DetectedLocalSession) {
         navigationError = nil
+        if session.isOrcaRecording {
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.stablyai.orca").first,
+                  !app.isTerminated else {
+                navigationError = "Orca가 종료되었습니다. 목록을 새로고침해 주세요."
+                return
+            }
+            app.unhide()
+            app.activate()
+            return
+        }
         switch session.vendor {
         case .codex:
             openCodexThread(session)
@@ -802,24 +909,26 @@ final class ProcessMonitor: ObservableObject {
     }
 
     nonisolated private static func collectWindowTitlesByPID() -> [Int32: String] {
-        var result: [Int32: String] = [:]
+        var largest: [Int32: (area: Double, title: String)] = [:]
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return result
+            return [:]
         }
         for info in list {
             guard let pidNum = info[kCGWindowOwnerPID as String] as? NSNumber else { continue }
             let pid = pidNum.int32Value
-            if result[pid] != nil { continue }
             let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
             guard layer == 0 else { continue }
-            if let title = info[kCGWindowName as String] as? String {
-                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    result[pid] = trimmed
-                }
-            }
+            guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let width = bounds["Width"] as? Double,
+                  let height = bounds["Height"] as? Double,
+                  width >= 120, height >= 80,
+                  let title = info[kCGWindowName as String] as? String else { continue }
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let area = width * height
+            if area > (largest[pid]?.area ?? 0) { largest[pid] = (area, trimmed) }
         }
-        return result
+        return largest.mapValues { $0.title }
     }
 
     /// 화면 기록 권한 없이도 AI 데스크탑 앱의 현재 창 제목을 가져오는 15초 캐시 배치 AppleScript
@@ -887,7 +996,8 @@ final class ProcessMonitor: ObservableObject {
                 }
             }
         }
-        let genericNames = Set((brands + ["new chat", "새 채팅", "새 대화", "untitled", "home", "홈"]).map { $0.lowercased() })
+        let genericNames = Set((brands + ["new chat", "새 채팅", "새 대화", "untitled", "home", "홈",
+                                          "computer use", "computer use controls", "chatgpt dot"]).map { $0.lowercased() })
         guard !title.isEmpty, !genericNames.contains(title.lowercased()) else { return nil }
         return title
     }
@@ -997,6 +1107,7 @@ final class ProcessMonitor: ObservableObject {
                 let resolvedSessionId: String?
                 let turn: ChatTurnPreview
                 var isDesktopRecording = false
+                var isOrcaRecording = false
                 var latestReplyCompletedAt: Date?
                 var activity = SessionActivity()
 
@@ -1015,6 +1126,7 @@ final class ProcessMonitor: ObservableObject {
                     let preview = cachedLogPreview(for: fileURL, vendor: vendor, modifiedAt: mod)
                     guard !preview.isSubagent else { continue }
                     isDesktopRecording = preview.isDesktopRecording
+                    isOrcaRecording = preview.isOrcaRecording
                     latestReplyCompletedAt = preview.latestReplyCompletedAt
                     activity = preview.activity
                     let stem = fileURL.deletingPathExtension().lastPathComponent
@@ -1044,6 +1156,7 @@ final class ProcessMonitor: ObservableObject {
                     sessionId: resolvedSessionId,
                     turn: turn,
                     isDesktopRecording: isDesktopRecording,
+                    isOrcaRecording: isOrcaRecording,
                     latestReplyCompletedAt: latestReplyCompletedAt,
                     activity: activity
                 ))
@@ -1138,6 +1251,7 @@ final class ProcessMonitor: ObservableObject {
     }
 
     nonisolated private static func matchDesktopVendor(_ text: String) -> AgentVendor? {
+        if text.contains("com.stablyai.orca") { return .orca }
         if text.contains("gemini") || text.contains("aistudio") { return .gemini }
         if text.contains("claude") { return .claude }
         // 통합 ChatGPT.app(bundleId: com.openai.codex)이 .chatgpt보다 먼저 .codex로 분류되도록 순서 우선

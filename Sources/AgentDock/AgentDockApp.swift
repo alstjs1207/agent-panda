@@ -60,6 +60,9 @@ struct AgentDockApp: App {
                     }
                 }
             }
+            CommandMenu("래서판다") {
+                CompanionPreviewMenuButton(monitor: monitor)
+            }
         }
 
         Window("agent-panda 위젯", id: "desktop-widget") {
@@ -81,6 +84,9 @@ struct AgentDockApp: App {
             VStack(alignment: .leading, spacing: 8) {
                 Text("agent-panda · 감지 \(monitor.agentProcesses.count)개").font(.headline)
                 MainWindowOpenButton()
+                if !monitor.companionProposals.isEmpty {
+                    CompanionInboxMenuButton(monitor: monitor)
+                }
                 Divider()
                 Text("앱으로 이동").font(.caption.bold()).foregroundStyle(.secondary)
                 ForEach(store.apps.filter { $0.isPinned && $0.launchKind != .cliCommand }.prefix(6)) { app in
@@ -105,6 +111,11 @@ struct AgentDockApp: App {
                 }
                 Divider()
                 Button("3.5\" 미니 모니터 스냅") { AppLauncher.snapMiniWindowToSecondaryScreen() }
+                CompanionPreviewMenuButton(monitor: monitor)
+                Toggle("래서판다 질문", isOn: Binding(
+                    get: { monitor.companionEnabled },
+                    set: { monitor.setCompanionEnabled($0) }
+                ))
                 Button("종료") { NSApp.terminate(nil) }
             }
             .padding(12).frame(width: 240)
@@ -137,5 +148,35 @@ private struct MenuBarStatusLabel: View {
             if !monitor.agentProcesses.isEmpty { Text("\(monitor.agentProcesses.count)") }
         }
         .onAppear { MainWindowReopen.register(openWindow) }
+    }
+}
+
+private struct CompanionInboxMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var monitor: ProcessMonitor
+
+    var body: some View {
+        if let proposal = monitor.companionProposals.first {
+            Button {
+                monitor.presentCompanionProposal(id: proposal.id)
+                openWindow(id: "mini-monitor")
+                NSApp.activate(ignoringOtherApps: true)
+            } label: {
+                Label("래서판다 질문 \(monitor.companionProposals.count)개 보기", systemImage: "bubble.left.fill")
+            }
+        }
+    }
+}
+
+private struct CompanionPreviewMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var monitor: ProcessMonitor
+
+    var body: some View {
+        Button("래서판다 질문 화면 테스트") {
+            monitor.presentCompanionPreview()
+            openWindow(id: "mini-monitor")
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }

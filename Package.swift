@@ -12,7 +12,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AgentDock",
-            path: "Sources/AgentDock"
+            path: "Sources/AgentDock",
+            resources: [.copy("Resources/Companion")]
         ),
         .testTarget(name: "AgentDockTests", dependencies: ["AgentDock"])
     ]

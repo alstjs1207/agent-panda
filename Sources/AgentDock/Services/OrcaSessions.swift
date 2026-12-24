@@ -100,7 +100,7 @@ struct OrcaPollingSchedule {
     mutating func begin(now: Date) -> Bool {
         guard !inFlight, now >= nextPollAt else { return false }
         inFlight = true
-        nextPollAt = now.addingTimeInterval(5)
+        nextPollAt = now.addingTimeInterval(2)
         return true
     }
 

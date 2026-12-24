@@ -23,6 +23,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "${APP_BUNDLE}/Contents/MacOS"
 mkdir -p "${APP_BUNDLE}/Contents/Resources"
+cp -R "${PROJECT_DIR}/Sources/AgentDock/Resources/Companion" "${APP_BUNDLE}/Contents/Resources/Companion"
 
 SWIFT_FILES=()
 while IFS= read -r -d '' file; do

@@ -336,6 +336,22 @@ struct MiniMonitorView: View {
             }
             .padding(20 * scale)
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay {
+                if !isPreview, let proposal = monitor.presentedCompanionProposal {
+                    CompanionQuestionView(
+                        proposal: proposal, size: geo.size,
+                        onApprove: { monitor.approveCompanionProposal(id: proposal.id) },
+                        onLater: { monitor.deferCompanionProposal(id: proposal.id) },
+                        onDismiss: { monitor.dismissCompanionProposal(id: proposal.id) }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .task(id: proposal.id) {
+                        try? await Task.sleep(nanoseconds: 20_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        monitor.deferCompanionProposal(id: proposal.id)
+                    }
+                }
+            }
         }
         .background(Color.black)
         .opacity(brightness)
@@ -360,6 +376,7 @@ struct MiniMonitorView: View {
             }
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isPortrait)
+        .animation(.easeInOut(duration: 0.24), value: monitor.presentedCompanionProposal?.id)
         .animation(.easeInOut(duration: 0.3), value: groupedVendors.map(\.vendor))
         .onChange(of: groupedVendors.map(\.vendor), initial: true) { _, vendors in
             displayedVendorOrder = vendors
@@ -367,8 +384,27 @@ struct MiniMonitorView: View {
         .onAppear {
             if !isPreview {
                 applyWindowLevel(isPinnedOnTop)
+                monitor.setCompanionHUDVisible(true)
             }
             monitor.refreshQuotaUsage(force: false)
+        }
+        .onDisappear {
+            if !isPreview { monitor.setCompanionHUDVisible(false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if let win = note.object as? NSWindow, win === targetHUDWindow() {
+                monitor.setCompanionHUDVisible(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { note in
+            if let win = note.object as? NSWindow, win === targetHUDWindow() {
+                monitor.setCompanionHUDVisible(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) { note in
+            if let win = note.object as? NSWindow, win === targetHUDWindow() {
+                monitor.setCompanionHUDVisible(true)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
             if let win = note.object as? NSWindow, win === targetHUDWindow() {
@@ -682,7 +718,7 @@ struct MiniMonitorView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Text(proc.activityState.rawValue)
+                        Text(proc.activityLabel)
                             .font(.system(size: 18 * scale, weight: .heavy))
                             .padding(.horizontal, 16 * scale)
                             .padding(.vertical, 8 * scale)
@@ -799,7 +835,7 @@ struct MiniMonitorView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Text(proc.activityState.rawValue)
+                                Text(proc.activityLabel)
                                     .font(.system(size: 16 * scale, weight: .heavy))
                                     .padding(.horizontal, 14 * scale)
                                     .padding(.vertical, 6 * scale)

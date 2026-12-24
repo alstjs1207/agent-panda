@@ -3,6 +3,36 @@ import Testing
 @testable import AgentDock
 
 struct SessionActivityTests {
+    @Test func orcaDesktopCodexLogAttachesToOrcaHost() throws {
+        let id = "01a2a4fd-c79a-7f73-b2fe-5600564d7871"
+        var preview = ChatLogPreview()
+        preview.consume([
+            try JSONSerialization.data(withJSONObject: ["type": "session_meta", "payload": [
+                "id": id, "originator": "orca_desktop", "cwd": "/tmp"
+            ]]),
+            try event(100, "task_started", "turn-a")
+        ], vendor: .codex)
+        #expect(preview.isOrcaRecording)
+        #expect(!preview.isDesktopRecording)
+
+        let host = AgentProcess(id: "orca-app", pid: 42, name: "Orca", vendor: .orca,
+            sourceKind: .desktopApp, sourceBadge: "데스크탑 앱", activityState: .unknown,
+            cpuPercent: 0, memoryMB: 0, elapsedTime: "", commandLine: "",
+            bundleIdentifier: "com.stablyai.orca", workingDirectory: nil, browserName: nil, tabURL: nil,
+            elapsedSeconds: 1000)
+        let recording = DetectedLocalSession(id: "/tmp/orca.jsonl", vendor: .codex, title: "Orca 테스트",
+            projectName: "tmp", lastPrompt: nil, path: "/tmp", modifiedAt: date(100),
+            sessionId: id, isOrcaRecording: preview.isOrcaRecording, activity: preview.activity)
+        let processes = SessionActivityResolver.hudProcesses([host], sessions: [recording], now: date(110))
+        #expect(processes.count == 2)
+        #expect(processes.last?.vendor == .orca)
+        #expect(processes.last?.activityState == .working)
+        #expect(processes.last?.activitySessionKey == recording.conversationKey)
+        var oldCompletion = recording
+        oldCompletion.activity = SessionActivity(state: .completed, updatedAt: date(110), startedAt: date(100))
+        #expect(SessionActivityResolver.hudProcesses([host], sessions: [oldCompletion], now: date(500)).count == 1)
+    }
+
     @Test func codexStaysWorkingAcrossSilentIntervalsAndEndsOnMatchingEvent() throws {
         var preview = try codex([(100, "task_started", "a"), (101, "token_count", "a")])
         #expect(preview.activity.state == .working)

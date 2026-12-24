@@ -50,12 +50,18 @@ enum SessionActivityResolver {
     static func hudProcesses(_ processes: [AgentProcess], sessions: [DetectedLocalSession], now: Date) -> [AgentProcess] {
         var result = processes
         var represented = Set(processes.compactMap(\.activitySessionKey))
-        for session in sessions where session.isDesktopRecording && session.sessionId != nil {
+        for session in sessions where (session.isDesktopRecording || session.isOrcaRecording) && session.sessionId != nil {
+            if session.activity.state.isTerminal {
+                guard let updatedAt = session.activity.updatedAt,
+                      now.timeIntervalSince(updatedAt) >= -5,
+                      now.timeIntervalSince(updatedAt) <= 300 else { continue }
+            }
             guard !represented.contains(session.conversationKey),
                   session.activity.state.isLiveWork || session.activity.state.isTerminal,
                   let started = session.activity.startedAt,
                   let host = processes.first(where: {
-                      $0.vendor == session.vendor && $0.sourceKind == .desktopApp
+                      $0.vendor == (session.isOrcaRecording ? .orca : session.vendor)
+                        && $0.sourceKind == .desktopApp
                         && $0.elapsedSeconds < Int.max
                         && started >= now.addingTimeInterval(-Double($0.elapsedSeconds) - 5)
                   }) else { continue }

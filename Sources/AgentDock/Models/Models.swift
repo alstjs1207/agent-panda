@@ -177,6 +177,15 @@ struct AgentProcess: Identifiable, Hashable {
     var sessionActivity = SessionActivity()
     var activitySessionKey: String? = nil
 
+    var activityLabel: String {
+        guard activityState == .unknown else { return activityState.rawValue }
+        switch sourceKind {
+        case .desktopApp: return "앱 실행 중"
+        case .cli: return "프로세스 실행 중"
+        case .browserTab: return "탭 열림"
+        }
+    }
+
     /// 사용자에게 가장 먼저 보여줄 식별 제목 (실제 채팅 주제/창 제목 우선)
     var displayTitle: String {
         if let topic = chatTopic?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
@@ -222,6 +231,7 @@ struct DetectedLocalSession: Identifiable, Hashable, Sendable {
     var sessionId: String? = nil
     var turn = ChatTurnPreview()
     var isDesktopRecording = false
+    var isOrcaRecording = false
     var latestReplyCompletedAt: Date? = nil
     var activity = SessionActivity()
 
