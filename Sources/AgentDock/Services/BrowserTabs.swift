@@ -77,7 +77,7 @@ enum BrowserTabs {
         let result = try run(focusScript(for: target, browser: browser))
         guard result.status == 0 else {
             if result.stderr.contains("-1743") || result.stderr.contains("-10004") {
-                throw ChatNavigationFailure("\(browser.name) 탭을 전환하려면 시스템 설정의 자동화에서 AgentDock을 허용하세요.")
+                throw ChatNavigationFailure("\(browser.name) 탭을 전환하려면 시스템 설정의 자동화에서 agent-panda를 허용하세요.")
             }
             throw ChatNavigationFailure("\(browser.name)에서 탭을 확인하지 못했습니다.")
         }

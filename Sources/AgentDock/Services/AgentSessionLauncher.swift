@@ -152,7 +152,7 @@ enum AgentSessionLauncher {
         let result = try SystemCommand.run("/usr/bin/osascript", ["-e", appleScript], timeout: 30)
         guard result.status == 0 else {
             let hint = result.stderr.contains("-1743")
-                ? "시스템 설정의 개인정보 보호 및 보안 > 자동화에서 AgentDock이 Terminal을 제어하도록 허용하세요."
+                ? "시스템 설정의 개인정보 보호 및 보안 > 자동화에서 agent-panda가 Terminal을 제어하도록 허용하세요."
                 : result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw AgentSessionRequest.LaunchError("터미널을 열 수 없습니다.\n\(hint)")
         }

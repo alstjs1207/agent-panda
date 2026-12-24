@@ -1,15 +1,41 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+enum MainWindowReopen {
+    private static var openAction: (() -> Void)?
+
+    static func register(_ action: OpenWindowAction) {
+        openAction = { action(id: "main") }
+    }
+
+    @discardableResult
+    static func show() -> Bool {
+        guard let openAction else { return false }
+        openAction()
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+
+    static func show(using action: OpenWindowAction) {
+        register(action)
+        show()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         GlobalHotkeyManager.shared.registerOptionSpace {
-            NSApp.activate(ignoringOtherApps: true)
+            if !MainWindowReopen.show() { NSApp.activate(ignoringOtherApps: true) }
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        !MainWindowReopen.show()
+    }
 }
 
 @main
@@ -19,7 +45,7 @@ struct AgentDockApp: App {
     @StateObject private var monitor = ProcessMonitor()
 
     var body: some Scene {
-        Window("AgentDock", id: "main") {
+        Window("agent-panda", id: "main") {
             MainView()
                 .environmentObject(store)
                 .environmentObject(monitor)
@@ -36,14 +62,14 @@ struct AgentDockApp: App {
             }
         }
 
-        Window("AgentDock 위젯", id: "desktop-widget") {
+        Window("agent-panda 위젯", id: "desktop-widget") {
             DesktopWidgetView()
                 .environmentObject(store)
                 .environmentObject(monitor)
         }
         .defaultSize(width: 340, height: 360)
 
-        Window("AgentDock 3.5\" HUD", id: "mini-monitor") {
+        Window("agent-panda 3.5\" HUD", id: "mini-monitor") {
             MiniMonitorView()
                 .environmentObject(store)
                 .environmentObject(monitor)
@@ -53,7 +79,8 @@ struct AgentDockApp: App {
 
         MenuBarExtra {
             VStack(alignment: .leading, spacing: 8) {
-                Text("AgentDock · 감지 \(monitor.agentProcesses.count)개").font(.headline)
+                Text("agent-panda · 감지 \(monitor.agentProcesses.count)개").font(.headline)
+                MainWindowOpenButton()
                 Divider()
                 Text("앱으로 이동").font(.caption.bold()).foregroundStyle(.secondary)
                 ForEach(store.apps.filter { $0.isPinned && $0.launchKind != .cliCommand }.prefix(6)) { app in
@@ -81,12 +108,34 @@ struct AgentDockApp: App {
                 Button("종료") { NSApp.terminate(nil) }
             }
             .padding(12).frame(width: 240)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "sparkles.rectangle.stack")
-                if !monitor.agentProcesses.isEmpty { Text("\(monitor.agentProcesses.count)") }
-            }
-        }
+        } label: { MenuBarStatusLabel(monitor: monitor) }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MainWindowOpenButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button {
+            MainWindowReopen.show(using: openWindow)
+        } label: {
+            Label("메인 홈 열기", systemImage: "house")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.borderedProminent)
+    }
+}
+
+private struct MenuBarStatusLabel: View {
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var monitor: ProcessMonitor
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "sparkles.rectangle.stack")
+            if !monitor.agentProcesses.isEmpty { Text("\(monitor.agentProcesses.count)") }
+        }
+        .onAppear { MainWindowReopen.register(openWindow) }
     }
 }

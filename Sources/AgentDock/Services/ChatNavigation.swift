@@ -75,7 +75,7 @@ enum ChatNavigation {
         }
         let result = try SystemCommand.run("/usr/bin/osascript", ["-e", script], timeout: 5)
         guard result.status == 0 else {
-            throw ChatNavigationFailure("터미널 탭을 확인할 수 없습니다. AgentDock의 터미널 자동화 권한을 확인해 주세요.")
+            throw ChatNavigationFailure("터미널 탭을 확인할 수 없습니다. agent-panda의 터미널 자동화 권한을 확인해 주세요.")
         }
         guard result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "FOUND" else {
             throw ChatNavigationFailure("해당 세션의 터미널 탭이 닫혔거나 이동했습니다.")
@@ -85,7 +85,7 @@ enum ChatNavigation {
     static func focusDesktopWindow(pid: Int32, title: String?) throws {
         guard AXIsProcessTrusted() else {
             if title == nil { return }
-            throw ChatNavigationFailure("앱은 열었지만, 해당 창으로 이동하려면 AgentDock의 손쉬운 사용 권한이 필요합니다.")
+            throw ChatNavigationFailure("앱은 열었지만, 해당 창으로 이동하려면 agent-panda의 손쉬운 사용 권한이 필요합니다.")
         }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.6)

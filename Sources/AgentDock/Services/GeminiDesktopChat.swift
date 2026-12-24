@@ -47,7 +47,7 @@ enum GeminiDesktopChat {
             throw AgentSessionRequest.LaunchError("Gemini 앱이 종료되었습니다. 다시 열고 스캔해 주세요.")
         }
         guard AXIsProcessTrusted() else {
-            throw AgentSessionRequest.LaunchError("시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 AgentDock을 허용한 뒤 다시 읽어 주세요.")
+            throw AgentSessionRequest.LaunchError("시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 agent-panda를 허용한 뒤 다시 읽어 주세요.")
         }
         guard let window = chatWindow(pid: pid) else {
             throw AgentSessionRequest.LaunchError("Gemini에서 읽을 대화를 한 창에 열어 주세요.")

@@ -4,6 +4,7 @@ import SwiftUI
 struct DesktopWidgetView: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var monitor: ProcessMonitor
+    @Environment(\.openWindow) private var openWindow
 
     @State private var isCompact = false
     @State private var isPinnedOnTop = true
@@ -20,9 +21,19 @@ struct DesktopWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("AgentDock 위젯")
+                Text("agent-panda 위젯")
                     .font(.caption.bold())
                 Spacer()
+                Button {
+                    MainWindowReopen.show(using: openWindow)
+                } label: {
+                    Image(systemName: "house")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .help("메인 홈 열기")
+                .accessibilityLabel("메인 홈 열기")
+
                 Button(isCompact ? "확장" : "컴팩트") {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
                         isCompact.toggle()

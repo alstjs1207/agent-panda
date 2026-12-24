@@ -1,4 +1,4 @@
-# AgentDock
+# agent-panda
 
 Gemini, Codex, Claude 등 실행 중인 AI 에이전트 프로세스와 Aside, Ego Lite 같은 자주 사용하는 Mac 앱을 한곳에서 관리하는 네이티브 macOS 데스크탑 앱입니다.
 
@@ -11,10 +11,12 @@ Gemini, Codex, Claude 등 실행 중인 AI 에이전트 프로세스와 Aside, E
 - **워크스페이스 루틴**: 여러 앱을 묶어 원클릭으로 일괄 실행 (예: `AI 개발 모드`, `리서치 & 데일리`)
 - **메뉴바 상주(MenuBarExtra)**: 메인 창을 닫아도 상단 메뉴바에서 실행 중인 AI 프로세스 수 확인 및 자주 쓰는 앱 즉시 전환
 
+메인 창을 닫은 뒤에는 위젯의 집 아이콘, 메뉴바의 **메인 홈 열기**, Dock 아이콘 또는 `⌥Space`로 다시 열 수 있습니다.
+
 - **실행 중인 대화**: 채팅 목록과 3.5인치 HUD에서 제목과 최근 질문·답변을 표시합니다. 실행 행에 표시하는 기록은 목록에서 중복 표시하지 않습니다. Gemini 데스크톱 본문을 읽으려면 손쉬운 사용 권한이 필요합니다. Chrome 탭 감지와 전환에는 Chrome 자동화 권한이 필요합니다.
 - **새 AI 세션**: 작업 폴더와 CLI를 선택한 뒤 Terminal에서 실행합니다. Worktree를 켜면 Git 저장소와 브랜치 이름을 확인하고, 실행을 시작하지 못하면 입력 화면에 이유를 표시합니다.
 
-저장 파일을 읽을 수 없거나 실행 도중 파일이 교체되면 AgentDock은 원본을 보존하고 메인 창에 저장 상태를 표시합니다.
+저장 파일을 읽을 수 없거나 실행 도중 파일이 교체되면 agent-panda는 원본을 보존하고 메인 창에 저장 상태를 표시합니다.
 
 ## 3.5인치 HUD의 작업 상태
 
@@ -31,10 +33,10 @@ Orca가 실행 중이면 5초마다 읽기 전용 CLI(`orca agent list --json`)�
 ```bash
 chmod +x build_app.sh
 ./build_app.sh
-open AgentDock.app
+open agent-panda.app
 ```
 
-원하면 `AgentDock.app`을 `/Applications` 폴더로 복사해서 Spotlight나 Dock에서 바로 실행할 수 있습니다.
+원하면 `agent-panda.app`을 `/Applications` 폴더로 복사해서 Spotlight나 Dock에서 바로 실행할 수 있습니다.
 
 ## 회귀 테스트
 

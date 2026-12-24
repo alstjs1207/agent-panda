@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-APP_NAME="AgentDock"
+APP_NAME="agent-panda"
 BUNDLE_ID="com.msyu.AgentDock"
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DESTINATION="${PROJECT_DIR}/${APP_NAME}.app"
-SDK_PATH="$(xcrun --show-sdk-path)"
+SDK_PATH="${SDKROOT:-$(xcrun --show-sdk-path)}"
 ARCH="$(uname -m)"
 
 echo "Building ${APP_NAME} v2.5 (${ARCH}, release) with swiftc..."

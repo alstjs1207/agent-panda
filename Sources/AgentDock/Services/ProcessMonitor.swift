@@ -366,7 +366,8 @@ final class ProcessMonitor: ObservableObject {
             var seenPaths = Set<String>()
             var quickList: [(String, String, String)] = []
             for s in snapshots {
-                guard !s.name.isEmpty, s.name != "AgentDock", let bp = s.bundlePath, bp.hasSuffix(".app"), !seenPaths.contains(bp) else { continue }
+                guard !s.name.isEmpty, s.bundleId != "com.msyu.AgentDock",
+                      let bp = s.bundlePath, bp.hasSuffix(".app"), !seenPaths.contains(bp) else { continue }
                 seenPaths.insert(bp)
                 quickList.append((s.name, s.bundleId ?? s.name, bp))
             }

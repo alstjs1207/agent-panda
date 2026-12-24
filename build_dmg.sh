@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-APP_NAME="AgentDock"
+APP_NAME="agent-panda"
 VERSION="2.5.0"
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
@@ -13,7 +13,7 @@ if [ "${1:-}" != "--skip-build" ]; then
 fi
 codesign --verify --strict "${APP_BUNDLE}"
 
-# 2. Prepare clean DMG staging folder (AgentDock.app + /Applications symlink)
+# 2. Prepare clean DMG staging folder (agent-panda.app + /Applications symlink)
 TEMP_DIR="$(mktemp -d "${PROJECT_DIR}/.agentdock-dmg.XXXXXX")"
 trap 'rm -rf "${TEMP_DIR}"' EXIT
 DMG_STAGE="${TEMP_DIR}/volume"

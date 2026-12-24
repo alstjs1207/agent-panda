@@ -398,6 +398,7 @@ struct MainView: View {
         } message: {
             Text("파일을 성공적으로 읽으면 현재 창의 미저장 변경 사항은 파일에 있는 내용으로 바뀝니다.")
         }
+        .onAppear { MainWindowReopen.register(openWindow) }
     }
 }
 
