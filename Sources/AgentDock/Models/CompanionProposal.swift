@@ -41,20 +41,23 @@ struct CompanionProposal: Identifiable, Equatable {
     let expiresAt: Date
     let isPreview: Bool
 
-    var heading: String { isPreview ? "질문 화면 테스트" : kind.heading }
+    var heading: String {
+        if isPreview { return kind == .waiting ? "입력 대기 · 테스트" : "질문 화면 테스트" }
+        return kind.heading
+    }
     var actionLabel: String {
         if isPreview { return "HUD로 돌아가기" }
         return vendor == .orca ? "Orca 열기" : "대화 열기"
     }
     var question: String {
-        if isPreview { return "래서판다가 여기서 질문해요." }
+        if isPreview { return kind == .waiting ? kind.question : "래서판다가 여기서 질문해요." }
         if vendor == .orca { return "Orca에서 이 작업을 확인할까?" }
         return kind.question
     }
 
-    static func preview(now: Date = Date()) -> Self {
-        CompanionProposal(id: "companion-preview", sessionKey: "companion-preview",
-            vendor: .orca, kind: .completed, title: "화면 표시 테스트", eventAt: now,
+    static func preview(vendor: AgentVendor = .orca, kind: Kind = .completed, now: Date = Date()) -> Self {
+        CompanionProposal(id: "companion-preview-\(vendor.rawValue)-\(kind.rawValue)-\(now.timeIntervalSince1970)", sessionKey: "companion-preview",
+            vendor: vendor, kind: kind, title: "화면 표시 테스트", eventAt: now,
             createdAt: now, expiresAt: now.addingTimeInterval(20), isPreview: true)
     }
 

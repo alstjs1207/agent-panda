@@ -97,6 +97,15 @@ struct CompanionQuestionView: View {
         }
     }
 
+    private var backgroundTint: Color {
+        switch proposal.vendor {
+        case .codex, .claude, .orca, .gemini:
+            return proposal.vendor.accentColor
+        default:
+            return Color(hex: "A78BFA") ?? .purple
+        }
+    }
+
     var body: some View {
         let portrait = size.height > size.width
         let scale = max(0.38, min(1.35, min(size.width / (portrait ? 540 : 960), size.height / (portrait ? 960 : 540))))
@@ -116,7 +125,7 @@ struct CompanionQuestionView: View {
                 .help("제안 닫기")
             }
             Spacer(minLength: 0)
-            CompanionPandaView(kind: proposal.kind, isPreview: proposal.isPreview,
+            CompanionPandaView(kind: proposal.kind, isPreview: proposal.isPreview && proposal.kind == .completed,
                 size: (portrait ? 280 : 190) * scale)
             Text(proposal.heading)
                 .font(.system(size: 30 * scale, weight: .heavy))
@@ -160,8 +169,12 @@ struct CompanionQuestionView: View {
         .background {
             Color.black
                 .overlay {
-                    RadialGradient(colors: [accent.opacity(0.30), Color.black], center: .center,
-                        startRadius: 12, endRadius: max(size.width, size.height) * 0.72)
+                    LinearGradient(colors: [backgroundTint.opacity(0.68), backgroundTint.opacity(0.30)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+                .overlay {
+                    RadialGradient(colors: [backgroundTint.opacity(0.32), .clear], center: .center,
+                        startRadius: 12, endRadius: max(size.width, size.height) * 0.65)
                 }
         }
         .foregroundStyle(.white)

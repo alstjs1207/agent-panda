@@ -125,8 +125,8 @@ final class ProcessMonitor: ObservableObject {
         presentedCompanionProposal = proposal
     }
 
-    func presentCompanionPreview() {
-        presentedCompanionProposal = .preview()
+    func presentCompanionPreview(vendor: AgentVendor = .orca, kind: CompanionProposal.Kind = .completed) {
+        presentedCompanionProposal = .preview(vendor: vendor, kind: kind)
     }
 
     func deferCompanionProposal(id: String) {

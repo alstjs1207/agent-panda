@@ -178,10 +178,20 @@ private struct CompanionPreviewMenuButton: View {
     @ObservedObject var monitor: ProcessMonitor
 
     var body: some View {
-        Button("래서판다 질문 화면 테스트") {
-            monitor.presentCompanionPreview()
-            openWindow(id: "mini-monitor")
-            NSApp.activate(ignoringOtherApps: true)
+        Menu("래서판다 질문 화면 테스트") {
+            Button("입력 대기 화면 (Codex)") {
+                monitor.presentCompanionPreview(vendor: .codex, kind: .waiting)
+                openWindow(id: "mini-monitor")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Divider()
+            ForEach([AgentVendor.codex, .claude, .orca, .gemini, .other]) { vendor in
+                Button("\(vendor == .other ? "기타 에이전트" : vendor.rawValue) 배경") {
+                    monitor.presentCompanionPreview(vendor: vendor)
+                    openWindow(id: "mini-monitor")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
         }
     }
 }

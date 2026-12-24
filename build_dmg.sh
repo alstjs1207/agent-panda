@@ -2,16 +2,17 @@
 set -euo pipefail
 
 APP_NAME="agent-panda"
-VERSION="2.5.0"
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
-DMG_OUT="${PROJECT_DIR}/${APP_NAME}-${VERSION}.dmg"
 
 # 1. Build fresh .app bundle first
 if [ "${1:-}" != "--skip-build" ]; then
-  "${PROJECT_DIR}/build_app.sh"
+  "${PROJECT_DIR}/build_app.sh" --universal
 fi
 codesign --verify --strict "${APP_BUNDLE}"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_BUNDLE}/Contents/Info.plist")"
+DMG_OUT="${PROJECT_DIR}/${APP_NAME}-${VERSION}.dmg"
+lipo -verify_arch arm64 x86_64 "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
 # 2. Prepare clean DMG staging folder (agent-panda.app + /Applications symlink)
 TEMP_DIR="$(mktemp -d "${PROJECT_DIR}/.agentdock-dmg.XXXXXX")"

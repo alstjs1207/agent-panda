@@ -2,13 +2,21 @@
 set -euo pipefail
 
 APP_NAME="agent-panda"
+APP_VERSION="2.6.0"
+BUILD_NUMBER="6"
 BUNDLE_ID="com.msyu.AgentDock"
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DESTINATION="${PROJECT_DIR}/${APP_NAME}.app"
 SDK_PATH="${SDKROOT:-$(xcrun --show-sdk-path)}"
-ARCH="$(uname -m)"
+ARCHS=("$(uname -m)")
+if [ "${1:-}" = "--universal" ]; then
+    ARCHS=(arm64 x86_64)
+elif [ -n "${1:-}" ]; then
+    echo "Usage: $0 [--universal]" >&2
+    exit 2
+fi
 
-echo "Building ${APP_NAME} v2.5 (${ARCH}, release) with swiftc..."
+echo "Building ${APP_NAME} v${APP_VERSION} (${ARCHS[*]}, release) with swiftc..."
 cd "${PROJECT_DIR}"
 
 STAGE="$(mktemp -d "${PROJECT_DIR}/.agentdock-build.XXXXXX")"
@@ -30,11 +38,15 @@ while IFS= read -r -d '' file; do
     SWIFT_FILES+=("$file")
 done < <(find "${PROJECT_DIR}/Sources/AgentDock" -name '*.swift' -print0 | sort -z)
 
-swiftc \
+BINARIES=()
+for TARGET_ARCH in "${ARCHS[@]}"; do
+    BINARY="${STAGE}/${APP_NAME}-${TARGET_ARCH}"
+    echo "Compiling ${TARGET_ARCH}..."
+    swiftc \
     -O \
     -parse-as-library \
     -swift-version 5 \
-    -target "${ARCH}-apple-macosx14.0" \
+    -target "${TARGET_ARCH}-apple-macosx14.0" \
     -sdk "${SDK_PATH}" \
     -framework SwiftUI \
     -framework AppKit \
@@ -42,8 +54,16 @@ swiftc \
     -framework Carbon \
     -framework ApplicationServices \
     -framework UniformTypeIdentifiers \
-    -o "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" \
+    -o "${BINARY}" \
     "${SWIFT_FILES[@]}"
+    BINARIES+=("${BINARY}")
+done
+
+if [ "${#BINARIES[@]}" -gt 1 ]; then
+    lipo -create "${BINARIES[@]}" -output "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+else
+    mv "${BINARIES[0]}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+fi
 
 chmod +x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
@@ -76,9 +96,9 @@ ${ICON_KEY}
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.5.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
