@@ -213,6 +213,7 @@ struct MainView: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var monitor: ProcessMonitor
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var hotkeys = GlobalHotkeyManager.shared
 
     @State private var selectedTab: SidebarTab = .home
     @State private var searchText = ""
@@ -258,6 +259,11 @@ struct MainView: View {
                 }
                 .listStyle(.sidebar)
 
+                SettingsLink { Label("설정", systemImage: "gearshape") }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.vertical, 8)
+
                 // Subtle bottom live status card
                 VStack(alignment: .leading, spacing: 6) {
                     if let waiting = monitor.agentProcesses.first(where: { $0.activityState == .waiting }) {
@@ -289,7 +295,7 @@ struct MainView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            KbdBadge(text: "⌥Space")
+                            KbdBadge(text: hotkeys.shortcut.displayName)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        GlobalHotkeyManager.shared.registerOptionSpace {
+        GlobalHotkeyManager.shared.start {
             if !MainWindowReopen.show() { NSApp.activate(ignoringOtherApps: true) }
         }
     }
@@ -80,10 +80,15 @@ struct AgentDockApp: App {
         .defaultSize(width: 960, height: 540)
         .windowResizability(.contentMinSize)
 
+        Settings {
+            SettingsView()
+        }
+
         MenuBarExtra {
             VStack(alignment: .leading, spacing: 8) {
                 Text("agent-panda · 감지 \(monitor.agentProcesses.count)개").font(.headline)
                 MainWindowOpenButton()
+                SettingsLink { Label("설정…", systemImage: "gearshape") }
                 if !monitor.companionProposals.isEmpty {
                     CompanionInboxMenuButton(monitor: monitor)
                 }
